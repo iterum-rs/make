@@ -1,0 +1,2 @@
+description = "05-03-posix-shellflags-kept"
+args = ["all"]

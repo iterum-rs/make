@@ -109,6 +109,9 @@ fn odd_trailing_backslashes(s: &str) -> bool {
 }
 
 /// Non-recipe continuation: backslash-newline plus surrounding blanks become one space.
+/// `.POSIX` was read: backslash-newline joins like POSIX.2 says.
+pub static POSIX: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 pub fn join_continuations(s: &str) -> String {
     if !s.contains("\\\n") {
         return s.to_string();
@@ -127,9 +130,14 @@ pub fn join_continuations(s: &str) -> String {
         // Escaped backslashes before the continuation collapse in pairs.
         let k = before.bytes().rev().take_while(|&c| c == b'\\').count();
         let text = &before[..before.len() - (k - k / 2)];
-        out.push_str(if k > 0 { text } else { before.trim_end_matches([' ', '\t']) });
+        // `.POSIX`: blanks before the backslash stay and consecutive continuations are not condensed.
+        let posix = POSIX.load(std::sync::atomic::Ordering::Relaxed);
+        out.push_str(if k > 0 || posix { text } else { before.trim_end_matches([' ', '\t']) });
         out.push(' ');
         rest = rest[p + 2..].trim_start_matches([' ', '\t']);
+        while !posix && rest.starts_with("\\\n") {
+            rest = rest[2..].trim_start_matches([' ', '\t']);
+        }
     }
     out.push_str(rest);
     out
@@ -973,6 +981,15 @@ impl Make {
                 }
                 // Accepted without effect: nothing here depends on them yet.
                 ".ONESHELL" => self.rules.oneshell = true,
+                ".POSIX" => {
+                    POSIX.store(true, std::sync::atomic::Ordering::Relaxed);
+                    // POSIX-conforming defaults, unless the makefile or the command line already chose.
+                    for (name, value) in [(".SHELLFLAGS", "-ec"), ("CC", "c99"), ("FC", "fort77"), ("CFLAGS", "-O1"), ("FFLAGS", "-O1")] {
+                        if self.vars.get(name).is_none_or(|v| v.origin == Origin::Default) {
+                            self.set_builtin(name, value, Origin::Default);
+                        }
+                    }
+                }
                 ".NOTINTERMEDIATE" => {
                     if normal.is_empty() {
                         self.rules.notintermediate_all = true;
@@ -985,7 +1002,7 @@ impl Make {
                     }
                     self.rules.notparallel.extend(normal.iter().cloned());
                 }
-                ".POSIX" | ".EXPORT_ALL_VARIABLES"
+                ".EXPORT_ALL_VARIABLES"
                 | ".LOW_RESOLUTION_TIME" => {
                     if t == ".EXPORT_ALL_VARIABLES" {
                         self.vars.export_all = true;

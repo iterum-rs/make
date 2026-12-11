@@ -48,9 +48,14 @@ fn direct_words(cmd: &str) -> Option<Vec<String>> {
                 }
             }
             '\\' => {
-                have = true;
-                if let Some(n) = chars.next() {
-                    cur.push(n);
+                match chars.next() {
+                    // A backslash-newline is a continuation: both vanish.
+                    Some('\n') => {}
+                    Some(n) => {
+                        have = true;
+                        cur.push(n);
+                    }
+                    None => have = true,
                 }
             }
             c if SHELL_META.contains(c) => return None,

@@ -1,0 +1,2 @@
+description = "06-posix-default-vars-set"
+args = ["all", "FC=zz"]
