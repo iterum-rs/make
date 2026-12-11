@@ -44,6 +44,8 @@ const FUNCS: &[(&str, usize, usize)] = &[
     ("info", 1, 1),
     ("shell", 1, 1),
     ("eval", 1, 1),
+    ("let", 3, 3),
+    ("intcmp", 2, 5),
 ];
 
 pub fn words(s: &str) -> Vec<&str> {
@@ -85,33 +87,158 @@ pub fn split_args(s: &str, open: u8, max: usize) -> Vec<&str> {
     parts
 }
 
+/// Split a pattern at its first unescaped `%`. Backslashes right before a `%` collapse in pairs and an odd one
+/// escapes the `%`; other backslashes are kept. Returns the unescaped text before the wildcard and the verbatim
+/// text after it (`None` when the pattern has no wildcard).
+fn split_pattern(pat: &str) -> (String, Option<&str>) {
+    let b = pat.as_bytes();
+    let mut out = String::new();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'\\' {
+            let mut k = 0;
+            while i + k < b.len() && b[i + k] == b'\\' {
+                k += 1;
+            }
+            if b.get(i + k) == Some(&b'%') {
+                out.push_str(&"\\".repeat(k / 2));
+                if k % 2 == 1 {
+                    out.push('%');
+                    i += k + 1;
+                    continue;
+                }
+                return (out, Some(&pat[i + k + 1..]));
+            }
+            out.push_str(&pat[i..i + k]);
+            i += k;
+        } else if b[i] == b'%' {
+            return (out, Some(&pat[i + 1..]));
+        } else {
+            let ch = pat[i..].chars().next().unwrap_or(' ');
+            out.push(ch);
+            i += ch.len_utf8();
+        }
+    }
+    (out, None)
+}
+
 /// Match `word` against a pattern with at most one `%`; returns the stem.
 pub fn pat_stem<'a>(pat: &str, word: &'a str) -> Option<&'a str> {
-    match pat.find('%') {
-        Some(p) => {
-            let (pre, suf) = (&pat[..p], &pat[p + 1..]);
-            if word.len() >= pre.len() + suf.len() && word.starts_with(pre) && word.ends_with(suf) {
+    match split_pattern(pat) {
+        (pre, Some(suf)) => {
+            if word.len() >= pre.len() + suf.len() && word.starts_with(&pre) && word.ends_with(suf) {
                 Some(&word[pre.len()..word.len() - suf.len()])
             } else {
                 None
             }
         }
-        None => (pat == word).then_some(""),
+        (lit, None) => (lit == word).then_some(""),
+    }
+}
+
+/// The replacement of `patsubst` for a matched word (`stem` is `None` when the pattern had no wildcard).
+fn replacement(rep: &str, stem: Option<&str>) -> String {
+    match split_pattern(rep) {
+        (pre, Some(rest)) => format!("{pre}{}{rest}", stem.unwrap_or("%")),
+        (lit, None) => lit,
     }
 }
 
 pub fn patsubst(pat: &str, rep: &str, text: &str) -> String {
+    let wild = split_pattern(pat).1.is_some();
     let out: Vec<String> = words(text)
         .into_iter()
         .map(|w| match pat_stem(pat, w) {
-            Some(stem) => match rep.find('%') {
-                Some(_) => rep.replacen('%', stem, 1),
-                None => rep.to_string(),
-            },
+            Some(stem) => replacement(rep, wild.then_some(stem)),
             None => w.to_string(),
         })
+        .filter(|w| !w.is_empty())
         .collect();
     out.join(" ")
+}
+
+/// Substitution reference `$(v:from=to)`: no backslash processing; without `%` it replaces a suffix.
+fn subst_ref(from: &str, to: &str, value: &str) -> String {
+    let out: Vec<String> = words(value)
+        .into_iter()
+        .map(|w| match from.find('%') {
+            Some(p) => {
+                let (pre, suf) = (&from[..p], &from[p + 1..]);
+                if w.len() >= pre.len() + suf.len() && w.starts_with(pre) && w.ends_with(suf) {
+                    let stem = &w[pre.len()..w.len() - suf.len()];
+                    match to.find('%') {
+                        Some(_) => to.replacen('%', stem, 1),
+                        None => to.to_string(),
+                    }
+                } else {
+                    w.to_string()
+                }
+            }
+            None => match w.strip_suffix(from) {
+                Some(stem) => format!("{stem}{to}"),
+                None => w.to_string(),
+            },
+        })
+        .filter(|w| !w.is_empty())
+        .collect();
+    out.join(" ")
+}
+
+/// Split at whitespace, but a backslash keeps the next character in the word (`a\ b` is one word).
+fn words_escaped(s: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut have = false;
+    let mut it = s.chars();
+    while let Some(c) = it.next() {
+        if c == '\\' {
+            cur.push(c);
+            if let Some(n) = it.next() {
+                cur.push(n);
+            }
+            have = true;
+        } else if c.is_ascii_whitespace() {
+            if have {
+                out.push(std::mem::take(&mut cur));
+                have = false;
+            }
+        } else {
+            cur.push(c);
+            have = true;
+        }
+    }
+    if have {
+        out.push(cur);
+    }
+    out
+}
+
+/// Parse an integer argument of `intcmp`: optional sign and digits, any size, as (negative, magnitude digits).
+fn parse_bigint(s: &str) -> Option<(bool, String)> {
+    let t = s.trim_matches(|c: char| c.is_ascii_whitespace());
+    let (neg, digits) = match t.as_bytes().first() {
+        Some(b'-') => (true, &t[1..]),
+        Some(b'+') => (false, &t[1..]),
+        _ => (false, t),
+    };
+    if digits.is_empty() || !digits.bytes().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let mag = digits.trim_start_matches('0');
+    let mag = if mag.is_empty() { "0" } else { mag };
+    Some((neg && mag != "0", mag.to_string()))
+}
+
+fn cmp_bigint(a: &(bool, String), b: &(bool, String)) -> std::cmp::Ordering {
+    use std::cmp::Ordering::*;
+    let mag = |x: &String, y: &String| x.len().cmp(&y.len()).then_with(|| x.cmp(y));
+    match (a.0, b.0) {
+        (false, true) => Greater,
+        (true, false) => Less,
+        (false, false) => mag(&a.1, &b.1),
+        // GNU make compares two negative numbers by magnitude only; reproduced as observed.
+        (true, true) => mag(&a.1, &b.1),
+    }
 }
 
 fn dir_of(w: &str) -> String {
@@ -203,10 +330,12 @@ impl Make {
 
     fn unterminated<T>(&self, inner: &str) -> R<T> {
         let first = inner.split(|c: char| c.is_whitespace()).next().unwrap_or("");
+        let loc = self.expanding_locs.last().cloned().flatten().or_else(|| self.loc.clone());
+        let label = self.label();
         if FUNCS.iter().any(|f| f.0 == first) && inner.len() > first.len() {
-            self.fail(|l, lab| messages::unterminated_call(l, lab, first))
+            Err(messages::unterminated_call(loc.as_ref(), &label, first))
         } else {
-            self.fail(messages::unterminated_reference)
+            Err(messages::unterminated_reference(loc.as_ref(), &label))
         }
     }
 
@@ -225,9 +354,7 @@ impl Make {
             if let Some(eq) = rest.find('=') {
                 let (from, to) = (&rest[..eq], &rest[eq + 1..]);
                 let value = self.lookup(&name[..c])?;
-                let pat = if from.contains('%') { from.to_string() } else { format!("%{from}") };
-                let rep = if to.contains('%') { to.to_string() } else { format!("%{to}") };
-                return Ok(patsubst(&pat, &rep, &value));
+                return Ok(subst_ref(from, to, &value));
             }
         }
         self.lookup(&name)
@@ -241,17 +368,26 @@ impl Make {
         if let Some(v) = self.auto_variant(name) {
             return Ok(v);
         }
+        if name == ".VARIABLES" {
+            let mut names: Vec<&String> = self.vars.iter().map(|(n, _)| n).collect();
+            names.sort();
+            return Ok(names.iter().map(|n| n.as_str()).collect::<Vec<_>>().join(" "));
+        }
         let Some(var) = self.vars.get(name) else { return Ok(String::new()) };
         match var.flavor {
             Flavor::Simple => Ok(var.value.clone()),
             Flavor::Recursive => {
+                let vloc = var.loc.clone();
                 if self.expanding.iter().any(|n| n == name) {
-                    return self.fail(|l, lab| messages::recursive_variable(l, lab, name));
+                    let loc = vloc.or_else(|| self.loc.clone());
+                    return Err(messages::recursive_variable(loc.as_ref(), &self.label(), name));
                 }
                 let value = var.value.clone();
                 self.expanding.push(name.to_string());
+                self.expanding_locs.push(vloc);
                 let r = self.expand(&value);
                 self.expanding.pop();
+                self.expanding_locs.pop();
                 r
             }
         }
@@ -315,10 +451,43 @@ impl Make {
                 Ok(last)
             }
             "foreach" => self.f_foreach(&args),
+            "let" => self.f_let(&args),
+            "intcmp" => {
+                let mut side = [(); 2].map(|_| (false, String::new()));
+                let mut raw = Vec::new();
+                for (k, w) in ["first", "second"].iter().enumerate() {
+                    let v = self.expand(args[k])?;
+                    match parse_bigint(&v) {
+                        Some(n) => side[k] = n,
+                        None => {
+                            let shown = v.trim_matches(|c: char| c.is_ascii_whitespace()).to_string();
+                            return self.fail(|l, lab| messages::non_numeric(l, lab, w, "intcmp", &shown));
+                        }
+                    }
+                    raw.push(v.trim_matches(|c: char| c.is_ascii_whitespace()).to_string());
+                }
+                use std::cmp::Ordering::*;
+                let ord = cmp_bigint(&side[0], &side[1]);
+                if args.len() == 2 {
+                    return Ok(if ord == Equal { raw[1].trim_start_matches('+').to_string() } else { String::new() });
+                }
+                let pick = match ord {
+                    Less => Some(2),
+                    Equal => (args.len() > 3).then_some(3),
+                    Greater => Some(if args.len() > 4 { 4 } else { 3 }).filter(|&k| k < args.len()),
+                };
+                match pick {
+                    Some(k) => self.expand(args[k]),
+                    None => Ok(String::new()),
+                }
+            }
             "call" => self.f_call(&args),
             "value" => {
                 let n = self.expand(args[0])?;
-                Ok(self.vars.get(n.trim()).map(|v| v.value.clone()).unwrap_or_default())
+                if let Some(v) = self.auto.get(&n) {
+                    return Ok(v.clone());
+                }
+                Ok(self.vars.get(&n).map(|v| v.value.clone()).unwrap_or_default())
             }
             _ => {
                 let mut ex = Vec::with_capacity(args.len());
@@ -337,7 +506,7 @@ impl Make {
             "subst" => {
                 if a[0].is_empty() { format!("{}{}", a[2], a[1]) } else { a[2].replace(&a[0], &a[1]) }
             }
-            "patsubst" => patsubst(a[0].trim(), a[1].trim(), &a[2]),
+            "patsubst" => patsubst(&a[0], &a[1], &a[2]),
             "strip" => words(&a[0]).join(" "),
             "findstring" => if a[1].contains(&a[0]) { a[0].clone() } else { String::new() },
             "filter" | "filter-out" => {
@@ -362,11 +531,8 @@ impl Make {
                 let Ok(k) = n.parse::<i64>() else {
                     return self.fail(|l, lab| messages::invalid_arg(l, lab, "first", "word", n));
                 };
-                if k == 0 {
+                if k <= 0 {
                     return self.fail(messages::word_zero);
-                }
-                if k < 0 {
-                    return self.fail(|l, lab| messages::invalid_arg(l, lab, "first", "word", n));
                 }
                 words(&a[1]).get(k as usize - 1).map(|s| s.to_string()).unwrap_or_default()
             }
@@ -406,7 +572,7 @@ impl Make {
                 let n = l.len().max(r.len());
                 join((0..n).map(|k| format!("{}{}", l.get(k).unwrap_or(&""), r.get(k).unwrap_or(&""))).collect())
             }
-            "wildcard" => join(words(&a[0]).into_iter().flat_map(glob::glob).collect()),
+            "wildcard" => join(words_escaped(&a[0]).iter().flat_map(|w| glob::glob(w)).collect()),
             "realpath" => join(
                 words(&a[0])
                     .into_iter()
@@ -419,15 +585,21 @@ impl Make {
                 each(&|w| abspath_of(&cwd, w))
             }
             "origin" => {
-                let n = a[0].trim();
-                if self.auto.contains_key(n) {
+                let n = a[0].as_str();
+                if self.auto.contains_key(n) || (self.auto_variant(n).is_some() && n.len() == 2) {
                     "automatic".to_string()
                 } else {
                     self.vars.get(n).map_or("undefined", |v| v.origin.name()).to_string()
                 }
             }
             "flavor" => {
-                let n = a[0].trim();
+                let n = a[0].as_str();
+                if self.auto.contains_key(n) {
+                    return Ok("simple".to_string());
+                }
+                if n.len() == 2 && self.auto_variant(n).is_some() {
+                    return Ok("recursive".to_string());
+                }
                 self.vars.get(n).map_or("undefined", |v| v.flavor.name()).to_string()
             }
             "error" => return Err(messages::error_function(self.loc.as_ref(), &self.label(), &a[0])),
@@ -448,8 +620,32 @@ impl Make {
         })
     }
 
+    fn f_let(&mut self, args: &[&str]) -> R<String> {
+        let names: Vec<String> = words(&self.expand(args[0])?).into_iter().map(String::from).collect();
+        let list = self.expand(args[1])?;
+        let saved: Vec<(String, Option<crate::vars::Var>)> = names.iter().map(|n| (n.clone(), self.vars.get(n).cloned())).collect();
+        let mut rest = list.trim_start_matches(|c: char| c.is_ascii_whitespace());
+        for (k, n) in names.iter().enumerate() {
+            let val = if k + 1 == names.len() {
+                std::mem::take(&mut rest)
+            } else {
+                let end = rest.find(|c: char| c.is_ascii_whitespace()).unwrap_or(rest.len());
+                let w = &rest[..end];
+                rest = rest[end..].trim_start_matches(|c: char| c.is_ascii_whitespace());
+                w
+            };
+            self.vars.remove(n);
+            self.vars.set(n, val.to_string(), Flavor::Simple, Origin::Automatic);
+        }
+        let r = self.expand(args[2]);
+        for (n, v) in saved {
+            self.restore(&n, v);
+        }
+        r
+    }
+
     fn f_foreach(&mut self, args: &[&str]) -> R<String> {
-        let var = self.expand(args[0])?.trim().to_string();
+        let var = self.expand(args[0])?.split_ascii_whitespace().next().unwrap_or("").to_string();
         let list = self.expand(args[1])?;
         let saved = self.vars.remove(&var);
         let mut out = Vec::new();
@@ -470,7 +666,7 @@ impl Make {
     pub(crate) fn restore(&mut self, name: &str, saved: Option<crate::vars::Var>) {
         self.vars.remove(name);
         if let Some(v) = saved {
-            self.vars.set(name, v.value, v.flavor, v.origin);
+            self.vars.put(name, v);
         }
     }
 
@@ -496,7 +692,11 @@ impl Make {
                     } else {
                         String::new()
                     }),
-                    "value" => Ok(self.vars.get(given[0].trim()).map(|v| v.value.clone()).unwrap_or_default()),
+                    "value" => Ok(self.vars.get(&given[0]).map(|v| v.value.clone()).unwrap_or_default()),
+                    "intcmp" | "let" => {
+                        let raw: Vec<String> = given.iter().map(|g| g.replace('$', "$$")).collect();
+                        self.call_function(&fname, &raw.join(","), b'(', min, max)
+                    }
                     _ => self.eager_function(&fname, given),
                 };
             }

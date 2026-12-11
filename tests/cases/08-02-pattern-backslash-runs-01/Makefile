@@ -1,0 +1,5 @@
+$(info [$(patsubst a\\b,X,a\\b a\b)][$(patsubst a\b,X,a\b a\\b)][$(patsubst a\\\b,X,a\\b a\b)][$(patsubst a\\\\%,X%,a\\b)][$(patsubst a\\\\b,X,a\\b a\\\b)])
+$(info [$(patsubst %,[%],a\b)][$(patsubst %\,X%,a\b)][$(patsubst a\,X,a\)][$(patsubst a\\,X,a\)][$(patsubst a\\,X,a\\)])
+$(info [$(patsubst x,a\\%b,x)][$(patsubst x,a\\b,x)][$(patsubst x,a\b,x)][$(patsubst x%,\\%,xb)][$(patsubst x%,\\\%,xb)][$(patsubst x%,\\\\%,xb)])
+$(info [$(patsubst x,\%,x)][$(patsubst x,\%\%,x)][$(patsubst x,\\%,x)][$(patsubst %,\%%\%,x)])
+$(info [$(patsubst %x,%\%,ax)][$(patsubst %x%,%\%,axb)])

@@ -50,6 +50,10 @@ pub struct Var {
     pub origin: Origin,
     /// `Some(true)` exported, `Some(false)` explicitly unexported, `None` unspecified.
     pub export: Option<bool>,
+    /// Where the variable was defined (reported while its value is expanded).
+    pub loc: Option<crate::state::Loc>,
+    /// `private`: not inherited by prerequisites (target-specific) or visible in recipes (global).
+    pub private: bool,
 }
 
 #[derive(Default)]
@@ -57,6 +61,10 @@ pub struct VarStore {
     map: HashMap<String, Var>,
     /// Bare `export` seen: everything not explicitly unexported is exported.
     pub export_all: bool,
+    /// `-e`: environment variables win over makefile assignments.
+    pub env_override: bool,
+    /// Count of stored definitions (tells whether an assignment took effect).
+    pub stores: u64,
 }
 
 impl VarStore {
@@ -72,6 +80,11 @@ impl VarStore {
         self.map.remove(name)
     }
 
+    /// Store a variable as is (no precedence check): used to restore a saved definition.
+    pub fn put(&mut self, name: &str, v: Var) {
+        self.map.insert(name.to_string(), v);
+    }
+
     pub fn iter(&self) -> impl Iterator<Item = (&String, &Var)> {
         self.map.iter()
     }
@@ -82,10 +95,10 @@ impl VarStore {
             None => true,
             Some(old) => match origin {
                 Origin::Override | Origin::CommandLine | Origin::Automatic => true,
-                Origin::File => !matches!(
-                    old.origin,
-                    Origin::CommandLine | Origin::Override | Origin::EnvironmentOverride
-                ),
+                Origin::File => {
+                    !matches!(old.origin, Origin::CommandLine | Origin::Override | Origin::EnvironmentOverride)
+                        && !(self.env_override && old.origin == Origin::Environment)
+                }
                 // Defaults and environment are loaded before anything else.
                 _ => true,
             },
@@ -95,11 +108,24 @@ impl VarStore {
     /// Store a variable, honouring precedence. Returns whether it was stored.
     pub fn set(&mut self, name: &str, value: String, flavor: Flavor, origin: Origin) -> bool {
         if !self.may_set(name, origin) {
+            self.note_blocked(name, origin);
             return false;
         }
         let export = self.map.get(name).and_then(|v| v.export);
-        self.map.insert(name.to_string(), Var { value, flavor, origin, export });
+        self.stores += 1;
+        self.map.insert(name.to_string(), Var { value, flavor, origin, export, loc: None, private: false });
         true
+    }
+
+    /// A makefile assignment lost against `-e`: the variable now reports `environment override`.
+    pub fn note_blocked(&mut self, name: &str, origin: Origin) {
+        if origin == Origin::File && self.env_override {
+            if let Some(v) = self.map.get_mut(name) {
+                if v.origin == Origin::Environment {
+                    v.origin = Origin::EnvironmentOverride;
+                }
+            }
+        }
     }
 
     pub fn is_exported(&self, name: &str) -> bool {
@@ -115,7 +141,14 @@ impl VarStore {
         } else {
             self.map.insert(
                 name.to_string(),
-                Var { value: String::new(), flavor: Flavor::Recursive, origin: Origin::File, export: Some(on) },
+                Var {
+                    value: String::new(),
+                    flavor: Flavor::Recursive,
+                    origin: Origin::File,
+                    export: Some(on),
+                    loc: None,
+                    private: false,
+                },
             );
         }
     }

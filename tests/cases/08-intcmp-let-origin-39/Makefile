@@ -1,0 +1,1 @@
+$(info $(origin MAKEFILES) $(origin MAKEFILE_LIST) $(origin MAKECMDGOALS) $(origin .DEFAULT) $(origin .PHONY) $(origin CURDIR) $(origin MAKELEVEL) $(origin MAKE_COMMAND) $(origin SHELL) $(origin .SHELLFLAGS) $(origin .FEATURES) $(origin .INCLUDE_DIRS))

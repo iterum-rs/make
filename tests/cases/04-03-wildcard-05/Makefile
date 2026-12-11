@@ -1,0 +1,5 @@
+x = $(wildcard wd/*.c)
+$(shell mkdir -p wd; touch wd/q.c)
+$(info [$(x)])
+$(shell touch wd/r.c)
+$(info [$(x)])

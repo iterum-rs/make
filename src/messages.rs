@@ -72,7 +72,13 @@ pub fn insufficient_args(loc: Option<&Loc>, label: &str, got: usize, func: &str)
 }
 
 pub fn invalid_arg(loc: Option<&Loc>, label: &str, which: &str, func: &str, value: &str) -> Fatal {
-    fatal(loc, label, &format!("invalid {which} argument to '{func}' function: '{value}'"))
+    let shown = if value.is_empty() { "empty value".to_string() } else { format!("'{value}'") };
+    fatal(loc, label, &format!("invalid {which} argument to '{func}' function: {shown}"))
+}
+
+pub fn non_numeric(loc: Option<&Loc>, label: &str, which: &str, func: &str, value: &str) -> Fatal {
+    let shown = if value.is_empty() { "empty value".to_string() } else { format!("'{value}'") };
+    fatal(loc, label, &format!("non-numeric {which} argument to '{func}' function: {shown}"))
 }
 
 pub fn word_zero(loc: Option<&Loc>, label: &str) -> Fatal {
@@ -99,6 +105,10 @@ pub fn no_rule(label: &str, target: &str, needed_by: Option<&str>, stop: bool) -
     let by = needed_by.map(|p| format!(", needed by '{p}'")).unwrap_or_default();
     let tail = if stop { ".  Stop." } else { "." };
     format!("{label}: *** No rule to make target '{target}'{by}{tail}")
+}
+
+pub fn default_goal_many(label: &str) -> Fatal {
+    Fatal(format!("{label}: *** .DEFAULT_GOAL contains more than one target.  Stop."))
 }
 
 pub fn no_targets(label: &str) -> Fatal {
@@ -248,4 +258,8 @@ pub fn failed_remake(loc: &Loc, name: &str) -> String {
 
 pub fn static_mismatch(loc: &Loc, target: &str) -> String {
     format!("{loc}: target '{target}' doesn't match the target pattern")
+}
+
+pub fn extraneous_text(loc: &Loc, directive: &str) -> String {
+    format!("{loc}: extraneous text after '{directive}' directive")
 }

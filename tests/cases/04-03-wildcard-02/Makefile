@@ -1,0 +1,5 @@
+$(shell mkdir -p wd; touch wd/b.c wd/a.c wd/c.c wd/B.c wd/10.c wd/9.c wd/_x.c wd/z.c wd/-q.c)
+$(info [$(wildcard wd/*)])
+$(info [$(wildcard wd/*.c wd/a*)])
+$(info [$(wildcard wd/[a-c]*)])
+$(info [$(wildcard wd/*.c)])

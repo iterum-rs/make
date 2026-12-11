@@ -37,6 +37,10 @@ pub struct TVar {
     pub op: AssignOp,
     pub rhs: String,
     pub overriding: bool,
+    /// `private`: only the target the assignment names sees it, not its prerequisites.
+    pub private: bool,
+    /// `export`/`unexport` keyword on the assignment.
+    pub export: Option<bool>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -55,6 +59,8 @@ pub struct PatRule {
     pub recipe: Vec<RecipeLine>,
     /// Derived from a suffix pair (`%.o: %.c`): dropped when `.SUFFIXES` no longer lists both.
     pub suffix: Option<(String, String)>,
+    /// Built into the program (dropped when `-r` is turned on from a makefile).
+    pub builtin: bool,
 }
 
 #[derive(Default)]

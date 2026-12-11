@@ -116,6 +116,14 @@ impl Make {
             let v = self.lookup(&n)?;
             env.push((n, v));
         }
+        // `SHELL` is not exported unless asked for: children keep the `SHELL` they inherited.
+        let shell_exported = self.vars.get("SHELL").is_some_and(|v| v.export == Some(true));
+        if !shell_exported {
+            env.retain(|(n, _)| n != "SHELL");
+            if let Ok(orig) = std::env::var("SHELL") {
+                env.push(("SHELL".into(), orig));
+            }
+        }
         let flags = self.vars.get("MAKEFLAGS").map(|v| v.value.clone()).unwrap_or_default();
         env.push(("MAKEFLAGS".into(), flags));
         let mflags = self.vars.get("MFLAGS").map(|v| v.value.clone()).unwrap_or_default();
@@ -124,19 +132,26 @@ impl Make {
         Ok(env)
     }
 
-    fn shell_and_flags(&mut self) -> R<(String, String)> {
+    /// The shell command line before the command text: the words of `SHELL`, then those of `.SHELLFLAGS`.
+    fn shell_and_flags(&mut self) -> R<Vec<String>> {
         let shell = self.lookup("SHELL")?;
         let flags = self.lookup(".SHELLFLAGS")?;
-        Ok((if shell.is_empty() { "/bin/sh".into() } else { shell }, flags))
+        let mut argv: Vec<String> = words(&shell).into_iter().map(String::from).collect();
+        if argv.is_empty() {
+            argv.push("/bin/sh".into());
+        }
+        argv.extend(words(&flags).into_iter().map(String::from));
+        Ok(argv)
     }
 
     /// `$(shell cmd)` and `!=`: run, capture stdout, newlines become spaces, trailing newlines dropped.
     pub fn run_shell(&mut self, cmd: &str) -> R<String> {
         self.flush();
         let env = self.build_env()?;
-        let (shell, flags) = self.shell_and_flags()?;
+        let argv = self.shell_and_flags()?;
+        let shell = argv[0].clone();
         let out = Command::new(&shell)
-            .arg(&flags)
+            .args(&argv[1..])
             .arg(cmd)
             .env_clear()
             .envs(env)
@@ -149,7 +164,7 @@ impl Make {
                 let code = o.status.code().unwrap_or(128 + 9);
                 self.vars.set(".SHELLSTATUS", code.to_string(), Flavor::Simple, Origin::Default);
                 let text = String::from_utf8_lossy(&o.stdout).into_owned();
-                Ok(text.trim_end_matches('\n').replace('\n', " "))
+                Ok(text.replace("\r\n", "\n").trim_end_matches('\n').replace('\n', " "))
             }
             Err(e) => {
                 self.err(&messages::exec_failed(&self.label(), &shell, &io_message(&e)));
@@ -300,18 +315,21 @@ impl Make {
 
     fn update(&mut self, walk: &mut Walk, name: &str, needed_by: Option<&str>) -> R<Outcome> {
         let mark = self.scope.len();
-        let mut add: Vec<crate::rules::TVar> = Vec::new();
+        self.scope_depth += 1;
+        let depth = self.scope_depth;
+        let mut add: Vec<(crate::rules::TVar, usize)> = Vec::new();
         for (pat, tv) in &self.rules.pattern_vars {
             if crate::expand::pat_stem(pat, name).is_some() {
-                add.push(tv.clone());
+                add.push((tv.clone(), depth));
             }
         }
         if let Some(t) = self.rules.get(name) {
-            add.extend(t.vars.iter().cloned());
+            add.extend(t.vars.iter().cloned().map(|v| (v, depth)));
         }
         self.scope.extend(add);
         let r = self.update_inner(walk, name, needed_by);
         self.scope.truncate(mark);
+        self.scope_depth -= 1;
         r
     }
 
@@ -388,27 +406,38 @@ impl Make {
         if self.rules.second_expansion {
             self.second_expand(name, &mut rule, n_impl)?;
         }
+        let extra_from = rule.prereqs.len();
+        let (early, late) = self.extra_prereqs(name)?;
+        rule.prereqs.extend(early);
         walk.stack.push(name.to_string());
         let mut failed = false;
         let mut any_remade = false;
+        let mut extra_newer = false;
         let exists_before = own_mtime.is_some();
         // Explicit prerequisites are brought up to date before the implicit rule's, but the lists
         // `$^` and `$?` keep the implicit ones first.
         let idxs: Vec<usize> = (n_impl..rule.prereqs.len()).chain(0..n_impl).collect();
         let (mut normal_i, mut newer_i): (Vec<usize>, Vec<usize>) = (Vec::new(), Vec::new());
         for i in idxs {
+            let resolved = self.resolve_lib(&rule.prereqs[i])?;
+            rule.prereqs[i] = resolved;
             let p = &rule.prereqs[i];
             let o = self.update(walk, p, Some(name))?;
             if o.dropped {
                 continue;
             }
-            normal_i.push(i);
             failed |= o.failed;
             any_remade |= o.remade;
             let newer_file = match (mtime(p), own_mtime) {
                 (Some(pm), Some(tm)) => pm > tm,
                 _ => false,
             };
+            if i >= extra_from {
+                // `.EXTRA_PREREQS`: they trigger a rebuild but stay out of the automatic variables.
+                extra_newer |= newer_file;
+                continue;
+            }
+            normal_i.push(i);
             if o.remade || !exists_before || newer_file {
                 newer_i.push(i);
             }
@@ -418,17 +447,31 @@ impl Make {
         let normal: Vec<String> = normal_i.iter().map(|&i| rule.prereqs[i].clone()).collect();
         let newer: Vec<String> = newer_i.iter().map(|&i| rule.prereqs[i].clone()).collect();
         let mut order = Vec::new();
-        for p in &rule.order_only {
+        for i in 0..rule.order_only.len() {
+            let resolved = self.resolve_lib(&rule.order_only[i])?;
+            rule.order_only[i] = resolved;
+            let p = &rule.order_only[i];
             let o = self.update(walk, p, Some(name))?;
             if !o.dropped {
                 order.push(p.clone());
                 failed |= o.failed;
             }
         }
+        for p in &late {
+            let o = self.update(walk, p, Some(name))?;
+            if o.dropped {
+                continue;
+            }
+            failed |= o.failed;
+            any_remade |= o.remade;
+            extra_newer |= matches!((mtime(p), own_mtime), (Some(pm), Some(tm)) if pm > tm);
+        }
         walk.stack.pop();
+        // An order-only prerequisite that is also a normal one counts as normal.
+        order.retain(|p| !normal.contains(p));
         let mut outcome = Outcome { failed, ..Outcome::default() };
         if !failed {
-            let needs = phony || !exists_before || any_remade || !newer.is_empty() || self.opts.always_make;
+            let needs = phony || !exists_before || any_remade || extra_newer || !newer.is_empty() || self.opts.always_make;
             if needs {
                 outcome.remade = true;
                 if let Err(e) = self.run_recipe(name, &rule.recipe, &normal, &newer, &order, rule.stem.as_deref()) {
@@ -455,6 +498,61 @@ impl Make {
         }
         walk.done.insert(name.to_string(), outcome);
         Ok(outcome)
+    }
+
+    /// A `-lNAME` prerequisite names the library file found through `.LIBPATTERNS` (manual 4.5.6): the current
+    /// directory, the `VPATH` directories, then `/lib`, `/usr/lib` and `/usr/local/lib`; the first directory
+    /// holding a match wins. Without a match the word is left alone.
+    fn resolve_lib(&mut self, word: &str) -> R<String> {
+        let Some(lib) = word.strip_prefix("-l").filter(|l| !l.is_empty()) else { return Ok(word.to_string()) };
+        let patterns = self.lookup(".LIBPATTERNS")?;
+        let vpath = self.lookup("VPATH")?;
+        let mut dirs: Vec<String> = vec![String::new()];
+        dirs.extend(vpath.split(|c: char| c == ':' || c.is_ascii_whitespace()).filter(|d| !d.is_empty()).map(|d| format!("{d}/")));
+        dirs.extend(["/lib/", "/usr/lib/", "/usr/local/lib/"].map(String::from));
+        for d in dirs {
+            for pat in words(&patterns) {
+                let file = format!("{d}{}", pat.replacen('%', lib, 1));
+                if std::path::Path::new(&file).exists() {
+                    return Ok(file);
+                }
+            }
+        }
+        Ok(word.to_string())
+    }
+
+    /// The words of `.EXTRA_PREREQS` for `name`, minus `name` itself: (global ones, which join the explicit
+    /// prerequisites; target-specific ones, which come last). Inherited and pattern-specific values do not count.
+    fn extra_prereqs(&mut self, name: &str) -> R<(Vec<String>, Vec<String>)> {
+        let own: Vec<crate::rules::TVar> = self
+            .rules
+            .get(name)
+            .map(|t| t.vars.iter().filter(|v| v.name.trim() == ".EXTRA_PREREQS").cloned().collect())
+            .unwrap_or_default();
+        // A target named in the list gets no extra prerequisites at all (observed: avoids cycles).
+        let clean = |v: String| -> Vec<String> {
+            let ws = words(&v);
+            if ws.contains(&name) { Vec::new() } else { ws.into_iter().map(String::from).collect() }
+        };
+        if own.is_empty() {
+            if self.vars.get(".EXTRA_PREREQS").is_none_or(|v| v.value.trim().is_empty()) {
+                return Ok((Vec::new(), Vec::new()));
+            }
+            let v = self.lookup(".EXTRA_PREREQS")?;
+            return Ok((clean(v), Vec::new()));
+        }
+        let saved = self.vars.get(".EXTRA_PREREQS").cloned();
+        let mut result = Ok(String::new());
+        for tv in own {
+            let origin = if tv.overriding { Origin::Override } else { Origin::File };
+            if let Err(e) = self.assign(&tv.name, tv.op, &tv.rhs, origin) {
+                result = Err(e);
+                break;
+            }
+            result = self.lookup(".EXTRA_PREREQS");
+        }
+        self.restore(".EXTRA_PREREQS", saved);
+        Ok((Vec::new(), clean(result?)))
     }
 
     /// Second expansion of prerequisite lists (manual 3.9), within the automatic variables `$@` and `$*`.
@@ -517,8 +615,14 @@ impl Make {
         let mut outcome = Outcome::default();
         walk.stack.push(name.to_string());
         let own = mtime(name);
+        let (early, late) = self.extra_prereqs(name)?;
+        let mut extra_failed = false;
+        for p in early.iter().chain(late.iter()) {
+            let o = self.update(walk, p, Some(name))?;
+            extra_failed |= o.failed;
+        }
         for r in rules {
-            let (mut failed, mut any_remade) = (false, false);
+            let (mut failed, mut any_remade) = (extra_failed, false);
             let (mut normal, mut newer, mut order) = (Vec::new(), Vec::new(), Vec::new());
             for p in &r.prereqs {
                 let o = self.update(walk, p, Some(name))?;
@@ -603,10 +707,21 @@ impl Make {
         let stem = stem.map(String::from).unwrap_or_else(|| explicit_stem(&self.rules.suffixes, target));
         self.auto.insert("*".into(), stem);
         self.auto.insert("%".into(), String::new());
+        // Global `private` variables are not visible inside recipes.
+        let hidden: Vec<(String, crate::vars::Var)> = self
+            .vars
+            .iter()
+            .filter(|(_, v)| v.private)
+            .map(|(n, v)| (n.clone(), v.clone()))
+            .collect();
+        for (n, _) in &hidden {
+            self.vars.remove(n);
+        }
         let saved = match self.apply_scope() {
             Ok(s) => s,
             Err(f) => {
                 self.auto.clear();
+                self.unhide(hidden);
                 return Err(RecipeError::Fatal(f));
             }
         };
@@ -614,20 +729,38 @@ impl Make {
         for (n, v) in saved.into_iter().rev() {
             self.restore(&n, v);
         }
+        self.unhide(hidden);
         self.auto.clear();
         result
+    }
+
+    fn unhide(&mut self, hidden: Vec<(String, crate::vars::Var)>) {
+        for (n, v) in hidden {
+            if self.vars.get(&n).is_none() {
+                self.vars.set(&n, v.value.clone(), v.flavor, v.origin);
+                if let Some(nv) = self.vars.get_mut(&n) {
+                    *nv = v;
+                }
+            }
+        }
     }
 
     /// Apply the target-specific variables in force; returns what to restore afterwards.
     fn apply_scope(&mut self) -> R<Vec<(String, Option<crate::vars::Var>)>> {
         let mut saved = Vec::new();
-        for tv in self.scope.clone() {
+        for (tv, depth) in self.scope.clone() {
+            if tv.private && depth != self.scope_depth {
+                continue;
+            }
             let name = self.expand(&tv.name)?.trim().to_string();
-            saved.push((name, None));
+            saved.push((name.clone(), None));
             let last = saved.len() - 1;
             saved[last].1 = self.vars.get(&saved[last].0).cloned();
             let origin = if tv.overriding { Origin::Override } else { Origin::File };
             self.assign(&tv.name, tv.op, &tv.rhs, origin)?;
+            if let Some(e) = tv.export {
+                self.vars.set_export(&name, e);
+            }
         }
         Ok(saved)
     }
@@ -693,9 +826,10 @@ impl Make {
     fn run_command(&mut self, cmd: &str) -> R<Ended> {
         self.flush();
         let env = self.build_env()?;
-        let (shell, flags) = self.shell_and_flags()?;
+        let argv = self.shell_and_flags()?;
+        let shell = argv[0].clone();
         let first = cmd.split_whitespace().next().unwrap_or("");
-        let direct = shell == "/bin/sh" && !cmd.contains(|c| SHELL_META.contains(c)) && !SHELL_ONLY.contains(&first);
+        let direct = argv == ["/bin/sh", "-c"] && !cmd.contains(|c| SHELL_META.contains(c)) && !SHELL_ONLY.contains(&first);
         let mut c;
         if direct {
             let ws = words(cmd);
@@ -703,7 +837,7 @@ impl Make {
             c.args(&ws[1..]);
         } else {
             c = Command::new(&shell);
-            c.arg(&flags).arg(cmd);
+            c.args(&argv[1..]).arg(cmd);
         }
         c.env_clear().envs(env);
         match c.status() {

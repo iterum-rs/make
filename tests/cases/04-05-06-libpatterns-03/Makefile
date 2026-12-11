@@ -1,0 +1,1 @@
+all: -lnonexistzz ; @echo "$@: [$^]"

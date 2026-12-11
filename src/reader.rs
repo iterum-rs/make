@@ -81,6 +81,29 @@ fn find_top(line: &str, target: u8) -> Option<usize> {
     None
 }
 
+/// Whether a variable name (before expansion) contains a blank outside variable references.
+fn has_top_level_blank(s: &str) -> bool {
+    let b = s.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'$' => match b.get(i + 1) {
+                Some(&o @ (b'(' | b'{')) => {
+                    let close = if o == b'(' { b')' } else { b'}' };
+                    match find_close(s, i + 2, o, close) {
+                        Some(e) => i = e + 1,
+                        None => return false,
+                    }
+                }
+                _ => i += 2,
+            },
+            b' ' | b'\t' => return true,
+            _ => i += 1,
+        }
+    }
+    false
+}
+
 fn odd_trailing_backslashes(s: &str) -> bool {
     s.bytes().rev().take_while(|&c| c == b'\\').count() % 2 == 1
 }
@@ -101,7 +124,10 @@ pub fn join_continuations(s: &str) -> String {
             rest = &rest[p + 2..];
             continue;
         }
-        out.push_str(before.trim_end_matches([' ', '\t']));
+        // Escaped backslashes before the continuation collapse in pairs.
+        let k = before.bytes().rev().take_while(|&c| c == b'\\').count();
+        let text = &before[..before.len() - (k - k / 2)];
+        out.push_str(if k > 0 { text } else { before.trim_end_matches([' ', '\t']) });
         out.push(' ');
         rest = rest[p + 2..].trim_start_matches([' ', '\t']);
     }
@@ -279,6 +305,12 @@ impl Make {
                 return Ok(());
             }
             "else" => {
+                if !rest.is_empty() && !matches!(first_word(rest).0, "ifeq" | "ifneq" | "ifdef" | "ifndef") {
+                    if let Some(l) = &self.loc {
+                        self.err(&messages::extraneous_text(l, "else"));
+                    }
+                    return self.process_line(ctx, "else", src, file, first_line);
+                }
                 let Some(top) = ctx.conds.last() else {
                     return self.fail(|l, lab| messages::extraneous(l, lab, "else"));
                 };
@@ -305,6 +337,11 @@ impl Make {
                 return Ok(());
             }
             "endif" => {
+                if !rest.is_empty() {
+                    if let Some(l) = &self.loc {
+                        self.err(&messages::extraneous_text(l, "endif"));
+                    }
+                }
                 if ctx.conds.pop().is_none() {
                     return self.fail(|l, lab| messages::extraneous(l, lab, "endif"));
                 }
@@ -313,6 +350,16 @@ impl Make {
             _ => {}
         }
         if !active {
+            let mut k = kw;
+            let mut r = rest;
+            while matches!(k, "override" | "export" | "private") {
+                let (k2, r2) = first_word(r);
+                k = k2;
+                r = r2;
+            }
+            if k == "define" {
+                self.skip_define(src);
+            }
             return Ok(());
         }
         if self.directive(kw, rest, src, false, None)? {
@@ -337,6 +384,25 @@ impl Make {
             return Ok(());
         }
         self.fail(messages::missing_separator)
+    }
+
+    /// Skip the body of a `define` inside an inactive conditional.
+    fn skip_define(&mut self, src: &mut Src) {
+        let mut depth = 1;
+        while src.pos < src.lines.len() {
+            let nc = strip_comment(src.lines[src.pos]);
+            src.pos += 1;
+            match first_word(&nc).0 {
+                "define" => depth += 1,
+                "endef" => {
+                    depth -= 1;
+                    if depth == 0 {
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
     }
 
     /// Handle `define`, `undefine`, `override`, `export`, `unexport`, `private`, `include`, `vpath`.
@@ -370,6 +436,10 @@ impl Make {
                         depth -= 1;
                         if depth == 0 {
                             closed = true;
+                            if !first_word(&nc).1.trim().is_empty() {
+                                let loc = Loc { file: self.loc.as_ref().map_or(String::new(), |l| l.file.clone()), line: self.loc.as_ref().map_or(0, |l| l.line) + body.len() + 1 };
+                                self.err(&messages::extraneous_text(&loc, "endef"));
+                            }
                             break;
                         }
                     }
@@ -378,7 +448,7 @@ impl Make {
                 if !closed {
                     return self.fail(messages::missing_endef);
                 }
-                let name = self.assign_value(lhs, op, &body.join("\n"), origin)?;
+                let name = self.assign_value(lhs, op, &join_continuations(&body.join("\n")), origin, false)?;
                 if let Some(e) = export {
                     self.vars.set_export(&name, e);
                 }
@@ -386,29 +456,43 @@ impl Make {
             }
             "undefine" => {
                 let n = self.expand(rest)?;
-                for name in words(&n) {
-                    if self.vars.may_set(name, origin) {
-                        self.vars.remove(name);
-                    }
+                if n.trim().is_empty() {
+                    return self.fail(messages::empty_variable_name);
+                }
+                let name = n.trim();
+                if self.vars.may_set(name, origin) {
+                    self.vars.remove(name);
                 }
                 Ok(true)
             }
             "override" | "private" => {
                 let (k2, r2) = first_word(rest);
-                if k2 == "define" || k2 == "export" || k2 == "unexport" {
-                    return self.directive(k2, r2, src, overriding || kw == "override", export);
+                let was_private = self.private_flag;
+                if kw == "private" {
+                    self.private_flag = true;
                 }
-                match split_assignment(rest) {
-                    // TODO(target-specific variables): `private` has no effect without scopes.
-                    Some((l, op, r)) => {
-                        let name = self.assign(l, op, r, if kw == "override" || overriding { Origin::Override } else { Origin::File })?;
-                        if let Some(e) = export {
-                            self.vars.set_export(&name, e);
+                let ov = overriding || kw == "override";
+                let r = if matches!(k2, "define" | "export" | "unexport" | "override" | "private" | "undefine") {
+                    self.directive(k2, r2, src, ov, export)
+                } else {
+                    match split_assignment(rest) {
+                        Some((l, op, r)) => {
+                            let name = self.assign(l, op, r, if ov { Origin::Override } else { Origin::File });
+                            match name {
+                                Ok(name) => {
+                                    if let Some(e) = export {
+                                        self.vars.set_export(&name, e);
+                                    }
+                                    Ok(true)
+                                }
+                                Err(f) => Err(f),
+                            }
                         }
-                        Ok(true)
+                        None => self.fail(messages::missing_separator),
                     }
-                    None => self.fail(messages::missing_separator),
-                }
+                };
+                self.private_flag = was_private;
+                r
             }
             "export" | "unexport" => {
                 let on = kw == "export";
@@ -417,12 +501,12 @@ impl Make {
                     return Ok(true);
                 }
                 let (k2, r2) = first_word(rest);
-                if k2 == "define" || k2 == "override" {
+                if matches!(k2, "define" | "override" | "private") {
                     return self.directive(k2, r2, src, overriding, Some(on));
                 }
                 if on {
                     if let Some((l, op, r)) = split_assignment(rest) {
-                        let name = self.assign(l, op, r, origin)?;
+                        let name = self.assign_value(l, op, r.trim_start(), origin, false)?;
                         self.vars.set_export(&name, true);
                         return Ok(true);
                     }
@@ -498,15 +582,23 @@ impl Make {
 
     /// Perform an assignment; returns the (expanded) variable name.
     pub fn assign(&mut self, lhs: &str, op: AssignOp, rhs: &str, origin: Origin) -> R<String> {
-        self.assign_value(lhs, op, rhs.trim_start(), origin)
+        self.assign_value(lhs, op, rhs.trim_start(), origin, true)
     }
 
     /// Like `assign`, but the value is used as is (a `define` body keeps its leading blanks).
-    pub fn assign_value(&mut self, lhs: &str, op: AssignOp, rhs: &str, origin: Origin) -> R<String> {
+    pub fn assign_value(&mut self, lhs: &str, op: AssignOp, rhs: &str, origin: Origin, check_name: bool) -> R<String> {
         let name = self.expand(lhs)?.trim().to_string();
         if name.is_empty() {
             return self.fail(messages::empty_variable_name);
         }
+        if check_name && has_top_level_blank(lhs.trim()) {
+            return if matches!(op, AssignOp::Simple | AssignOp::Escaped) {
+                self.fail(messages::empty_variable_name)
+            } else {
+                self.fail(messages::missing_separator)
+            };
+        }
+        let stores = self.vars.stores;
         match op {
             AssignOp::Recursive => {
                 self.vars.set(&name, rhs.to_string(), Flavor::Recursive, origin);
@@ -538,9 +630,21 @@ impl Make {
                         let add = if old.flavor == Flavor::Simple { self.expand(rhs)? } else { rhs.to_string() };
                         let value = if old.value.is_empty() { add } else { format!("{} {}", old.value, add) };
                         self.vars.set(&name, value, old.flavor, origin);
+                    } else {
+                        self.vars.note_blocked(&name, origin);
                     }
                 }
             },
+        }
+        if name == "MAKEFLAGS" && self.vars.stores != stores && origin == Origin::File {
+            self.apply_makeflags()?;
+        }
+        if self.vars.stores != stores {
+            let (loc, private) = (self.loc.clone(), self.private_flag);
+            if let Some(v) = self.vars.get_mut(&name) {
+                v.loc = loc;
+                v.private = private;
+            }
         }
         if name == ".RECIPEPREFIX" {
             self.recipe_prefix = self.vars.get(&name).and_then(|v| v.value.chars().next()).unwrap_or('\t');
@@ -642,19 +746,21 @@ impl Make {
         let semi = find_top(after, b';');
         let prereq_raw = semi.map_or(after, |p| &after[..p]);
         {
-            let (mut overriding, mut body) = (false, prereq_raw.trim_start());
+            let (mut overriding, mut private, mut export, mut body) = (false, false, None, prereq_raw.trim_start());
             loop {
                 let (w, r) = first_word(body);
                 match w {
                     "override" => overriding = true,
-                    "private" => {}
+                    "private" => private = true,
+                    "export" => export = Some(true),
+                    "unexport" => export = Some(false),
                     _ => break,
                 }
                 body = r;
             }
             if let Some((lhs_v, op, rhs_v)) = split_assignment(body) {
                 let targets_s = self.expand(lhs)?;
-                let tv = TVar { name: lhs_v.trim().to_string(), op, rhs: rhs_v.trim_start().to_string(), overriding };
+                let tv = TVar { name: lhs_v.trim().to_string(), op, rhs: rhs_v.trim_start().to_string(), overriding, private, export };
                 for t in words(&targets_s).into_iter().map(norm_name) {
                     if t.contains('%') {
                         self.rules.pattern_vars.push((t, tv.clone()));
@@ -689,7 +795,7 @@ impl Make {
                 words(t).into_iter().map(norm_name).collect()
             }
         };
-        let (normal, order) = (split(&normal_s), split(&order_s));
+        let (normal, order) = (crate::glob::expand_words(split(&normal_s)), crate::glob::expand_words(split(&order_s)));
         if targets.is_empty() {
             ctx.rule = None;
             return Ok(());
@@ -723,7 +829,7 @@ impl Make {
                 real.push(t.clone());
                 let default_unset = self.vars.get(".DEFAULT_GOAL").is_none_or(|v| v.value.is_empty());
                 if default_unset && (!t.starts_with('.') || t.contains('/')) {
-                    self.vars.set(".DEFAULT_GOAL", t.clone(), Flavor::Simple, Origin::Default);
+                    self.vars.set(".DEFAULT_GOAL", t.clone(), Flavor::Simple, Origin::File);
                 }
                 continue;
             }
@@ -782,7 +888,7 @@ impl Make {
                     real.push(t.clone());
                     let default_unset = self.vars.get(".DEFAULT_GOAL").is_none_or(|v| v.value.is_empty());
                     if default_unset && (!t.starts_with('.') || t.contains('/')) {
-                        self.vars.set(".DEFAULT_GOAL", t.clone(), Flavor::Simple, Origin::Default);
+                        self.vars.set(".DEFAULT_GOAL", t.clone(), Flavor::Simple, Origin::File);
                     }
                 }
             }

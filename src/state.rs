@@ -33,13 +33,19 @@ pub struct Make {
     pub loc: Option<Loc>,
     /// Names of recursive variables being expanded (cycle detection).
     pub expanding: Vec<String>,
+    /// Definition sites of the recursive variables being expanded (parallel to `expanding`).
+    pub expanding_locs: Vec<Option<Loc>>,
     /// Automatic variables of the recipe being run (`@`, `<`, `^`, ...).
     pub auto: HashMap<String, String>,
     pub recipe_prefix: char,
+    /// A `private` keyword is in effect for the assignment being processed.
+    pub private_flag: bool,
     /// Count of command lines run (or printed under `-n`).
     pub ran: u64,
     /// Target-specific variables in force for the target being updated (outermost first).
-    pub scope: Vec<crate::rules::TVar>,
+    pub scope: Vec<(crate::rules::TVar, usize)>,
+    /// Nesting depth of the target being updated (private target variables only apply at their own depth).
+    pub scope_depth: usize,
     /// Included makefiles that could not be opened: (where, name, optional).
     pub missing_includes: Vec<(Loc, String, bool)>,
     /// Makefiles read so far, in order (candidates for remaking).
@@ -63,10 +69,13 @@ impl Make {
             level: 0,
             loc: None,
             expanding: Vec::new(),
+            expanding_locs: Vec::new(),
             auto: HashMap::new(),
             recipe_prefix: '\t',
+            private_flag: false,
             ran: 0,
             scope: Vec::new(),
+            scope_depth: 0,
             missing_includes: Vec::new(),
             makefiles_read: Vec::new(),
             orig_cwd: std::env::current_dir().ok(),

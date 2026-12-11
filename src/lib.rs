@@ -14,6 +14,7 @@ pub mod vars;
 use cli::CliError;
 use messages::{Fatal, R};
 use state::Make;
+use expand::words;
 use vars::{Flavor, Origin};
 
 /// Entry point: returns the process exit status.
@@ -21,21 +22,18 @@ pub fn run(argv: Vec<String>) -> i32 {
     let argv0 = argv.first().cloned().unwrap_or_else(|| "make".into());
     let probe = Make::new(cli::Options::default(), argv0.clone());
     let label = probe.prog.clone();
-    let inherited = match std::env::var("MAKEFLAGS") {
-        Ok(v) => cli::parse_env_flags(&v, &label),
-        Err(_) => cli::Options::default(),
-    };
+    let mut inherited = cli::Options::default();
+    for var in ["GNUMAKEFLAGS", "MAKEFLAGS"] {
+        if let Ok(v) = std::env::var(var) {
+            match cli::parse_env_flags_onto(inherited.clone(), &v, &label) {
+                Ok(o) => inherited = o,
+                Err(e) => return report_cli_error(e, &label),
+            }
+        }
+    }
     let opts = match cli::parse_onto(inherited, &argv, &label) {
         Ok(o) => o,
-        Err(CliError::Usage(m)) => {
-            eprintln!("{m}");
-            eprint!("{}", messages::usage(&label));
-            return 2;
-        }
-        Err(CliError::Plain(m)) => {
-            eprintln!("{m}");
-            return 2;
-        }
+        Err(e) => return report_cli_error(e, &label),
     };
     if opts.help {
         print!("{}", messages::usage(&label));
@@ -78,6 +76,17 @@ pub fn run(argv: Vec<String>) -> i32 {
     status
 }
 
+fn report_cli_error(e: CliError, label: &str) -> i32 {
+    match e {
+        CliError::Usage(m) => {
+            eprintln!("{m}");
+            eprint!("{}", messages::usage(label));
+        }
+        CliError::Plain(m) => eprintln!("{m}"),
+    }
+    2
+}
+
 fn cwd_string() -> String {
     std::env::current_dir().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default()
 }
@@ -103,12 +112,12 @@ impl Make {
     }
 
     fn init_variables(&mut self) -> R<()> {
-        let env_origin = if self.opts.env_override { Origin::EnvironmentOverride } else { Origin::Environment };
+        self.vars.env_override = self.opts.env_override;
         for (k, v) in std::env::vars() {
-            if matches!(k.as_str(), "SHELL" | "MAKELEVEL" | "MAKEFLAGS" | "MFLAGS") {
+            if matches!(k.as_str(), "SHELL" | "MAKELEVEL" | "MAKEFLAGS" | "MFLAGS" | "GNUMAKEFLAGS") {
                 continue;
             }
-            self.vars.set(&k, v, Flavor::Recursive, env_origin);
+            self.vars.set(&k, v, Flavor::Recursive, Origin::Environment);
             self.vars.set_export(&k, true);
         }
         if !self.opts.no_builtin_vars {
@@ -117,9 +126,28 @@ impl Make {
             }
         }
         let argv0 = self.argv0.clone();
-        self.set_builtin("MAKE", &argv0, Origin::Default);
+        self.set_builtin("MAKE_COMMAND", &argv0, Origin::Default);
+        self.vars.set("MAKE", "$(MAKE_COMMAND)".into(), Flavor::Recursive, Origin::Default);
         self.set_builtin("MAKE_VERSION", "4.4.1", Origin::Default);
-        self.set_builtin("SHELL", "/bin/sh", Origin::Default);
+        self.set_builtin("MAKE_HOST", "x86_64-pc-linux-gnu", Origin::Default);
+        self.set_builtin(".FEATURES", builtin::FEATURES, Origin::Default);
+        self.set_builtin(".LOADED", "", Origin::Default);
+        self.set_builtin(".VARIABLES", "", Origin::Default);
+        self.set_builtin(".RECIPEPREFIX", "", Origin::Default);
+        let mut dirs: Vec<String> = self.opts.include_dirs.clone();
+        dirs.extend(["/usr/local/include".to_string(), "/usr/include".to_string()]);
+        self.set_builtin(".INCLUDE_DIRS", &dirs.join(" "), Origin::Default);
+        self.vars.set(".LIBPATTERNS", "lib%.so lib%.a".into(), Flavor::Recursive, Origin::Default);
+        if std::env::var_os("MAKEFILES").is_none() {
+            self.set_builtin("MAKEFILES", "", Origin::Default);
+        }
+        if std::env::var_os("GNUMAKEFLAGS").is_some() {
+            self.set_builtin("GNUMAKEFLAGS", "", Origin::Override);
+        } else {
+            self.set_builtin("GNUMAKEFLAGS", "", Origin::Default);
+        }
+        let shell_origin = if std::env::var_os("SHELL").is_some() { Origin::File } else { Origin::Default };
+        self.vars.set("SHELL", "/bin/sh".into(), Flavor::Recursive, shell_origin);
         self.set_builtin(".SHELLFLAGS", "-c", Origin::Default);
         let level = self.level.to_string();
         self.set_builtin("MAKELEVEL", &level, Origin::Environment);
@@ -127,9 +155,10 @@ impl Make {
         self.set_builtin("CURDIR", &cwd, Origin::File);
         self.set_builtin("MAKEFILE_LIST", "", Origin::File);
         let flags = self.opts.makeflags();
-        self.set_builtin("MAKEFLAGS", &flags, Origin::Default);
+        self.vars.set("MAKEFLAGS", flags, Flavor::Recursive, Origin::File);
         let mflags = self.opts.mflags();
-        self.set_builtin("MFLAGS", &mflags, Origin::Default);
+        self.vars.set("MFLAGS", mflags, Flavor::Recursive, Origin::Environment);
+        self.set_builtin(".DEFAULT_GOAL", "", Origin::File);
         if !self.opts.goals.is_empty() {
             let g = self.opts.goals.join(" ");
             self.set_builtin("MAKECMDGOALS", &g, Origin::File);
@@ -137,9 +166,45 @@ impl Make {
         for a in self.opts.assignments.clone() {
             if let Some((lhs, op, rhs)) = reader::split_assignment(&a) {
                 let name = self.assign(lhs, op, rhs, Origin::CommandLine)?;
-                self.vars.set_export(&name, true);
+                if name != "SHELL" || std::env::var_os("SHELL").is_none() {
+                    self.vars.set_export(&name, true);
+                }
             }
         }
+        Ok(())
+    }
+
+    /// A makefile assigned `MAKEFLAGS`: read the flags it holds, then regenerate the variable from the options.
+    pub fn apply_makeflags(&mut self) -> R<()> {
+        let value = self.lookup("MAKEFLAGS")?;
+        let label = self.label();
+        let kept = self.opts.assignments.len();
+        let (rules_before, vars_before) = (self.opts.no_builtin_rules, self.opts.no_builtin_vars);
+        if let Ok(mut o) = cli::parse_env_flags_onto(self.opts.clone(), &value, &label) {
+            let new: Vec<String> = o.assignments.split_off(kept);
+            self.opts = o;
+            for a in new {
+                if let Some((lhs, op, rhs)) = reader::split_assignment(&a) {
+                    self.assign(lhs, op, rhs, Origin::File)?;
+                }
+            }
+        }
+        if self.opts.no_builtin_rules && !rules_before {
+            self.rules.patterns.retain(|p| !p.builtin);
+            self.rules.suffixes.clear();
+        }
+        if self.opts.no_builtin_vars && !vars_before {
+            let names: Vec<String> = builtin::VARS.iter().map(|(k, _)| (*k).to_string()).collect();
+            for n in names {
+                if self.vars.get(&n).is_some_and(|v| v.origin == Origin::Default) {
+                    self.vars.remove(&n);
+                }
+            }
+        }
+        let flags = self.opts.makeflags();
+        self.vars.set("MAKEFLAGS", flags, Flavor::Recursive, Origin::File);
+        let mflags = self.opts.mflags();
+        self.vars.set("MFLAGS", mflags, Flavor::Recursive, Origin::Environment);
         Ok(())
     }
 
@@ -151,6 +216,7 @@ impl Make {
         self.rules.suffixes = defaults.clone();
         self.read_text("<builtin>", builtin::RULES, 1)?;
         for r in &mut self.rules.patterns {
+            r.builtin = true;
             for l in &mut r.recipe {
                 l.loc.line = 0;
             }
@@ -270,7 +336,7 @@ impl Make {
             }
         }
         if before_default.is_empty() {
-            self.vars.remove(".DEFAULT_GOAL");
+            self.set_builtin(".DEFAULT_GOAL", "", Origin::File);
         }
         let mut missing: Vec<String> = Vec::new();
         for f in &files {
@@ -292,7 +358,11 @@ impl Make {
         let goals: Vec<String> = if !self.opts.goals.is_empty() {
             self.opts.goals.iter().map(|g| crate::reader::norm_name(g)).collect()
         } else {
-            let default = self.vars.get(".DEFAULT_GOAL").map(|v| v.value.clone()).unwrap_or_default();
+            let default = self.lookup(".DEFAULT_GOAL")?;
+            if words(&default).len() > 1 {
+                return Err(messages::default_goal_many(&self.label()));
+            }
+            let default = default.trim().to_string();
             if default.is_empty() {
                 return Err(if files.is_empty() {
                     messages::no_targets_no_makefile(&self.label())

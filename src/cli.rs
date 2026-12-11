@@ -13,6 +13,8 @@ pub struct Options {
     pub question: bool,
     pub silent: bool,
     pub keep_going: bool,
+    /// `-S` / `--no-keep-going` given explicitly (listed in `MAKEFLAGS`).
+    pub stop: bool,
     pub ignore_errors: bool,
     pub env_override: bool,
     pub no_builtin_rules: bool,
@@ -48,6 +50,7 @@ impl Options {
             (self.no_builtin_rules, 'r'),
             (self.no_builtin_vars, 'R'),
             (self.silent, 's'),
+            (self.stop, 'S'),
             (self.print_directory, 'w'),
         ];
         for (on, c) in table {
@@ -117,6 +120,12 @@ impl Options {
 /// Options inherited through the `MAKEFLAGS` environment variable (manual 5.7.3). A first word without a
 /// dash and without `=` is a cluster of letters; `--` introduces variable assignments.
 pub fn parse_env_flags(value: &str, label: &str) -> Options {
+    parse_env_flags_onto(Options::default(), value, label).unwrap_or_default()
+}
+
+/// Like `parse_env_flags`, on top of existing options; an invalid option is an error.
+pub fn parse_env_flags_onto(base: Options, value: &str, label: &str) -> Result<Options, CliError> {
+    let (files, dirs, goals) = (base.files.len(), base.dirs.len(), base.goals.len());
     let mut words: Vec<String> = Vec::new();
     let mut cur = String::new();
     let mut have = false;
@@ -147,17 +156,13 @@ pub fn parse_env_flags(value: &str, label: &str) -> Options {
             first.insert(0, '-');
         }
     }
-    let mut argv = vec!["make".to_string()];
+    let mut argv = vec![String::new()];
     argv.extend(words);
-    match parse_onto(Options::default(), &argv, label) {
-        Ok(mut o) => {
-            o.files.clear();
-            o.dirs.clear();
-            o.goals.clear();
-            o
-        }
-        Err(_) => Options::default(),
-    }
+    let mut o = parse_onto(base, &argv, label)?;
+    o.files.truncate(files);
+    o.dirs.truncate(dirs);
+    o.goals.truncate(goals);
+    Ok(o)
 }
 
 /// Whether an argument is a variable assignment (`NAME=value`, `NAME:=value`, ...).
@@ -222,8 +227,14 @@ pub fn parse_onto(base: Options, argv: &[String], label: &str) -> Result<Options
                     o.no_silent = true;
                 }
                 "jobserver-auth" | "jobserver-fds" => {}
-                "keep-going" => o.keep_going = true,
-                "no-keep-going" | "stop" => o.keep_going = false,
+                "keep-going" => {
+                    o.keep_going = true;
+                    o.stop = false;
+                }
+                "no-keep-going" | "stop" => {
+                    o.keep_going = false;
+                    o.stop = true;
+                }
                 "ignore-errors" => o.ignore_errors = true,
                 "environment-overrides" => o.env_override = true,
                 "no-builtin-rules" => o.no_builtin_rules = true,
@@ -278,8 +289,14 @@ pub fn parse_onto(base: Options, argv: &[String], label: &str) -> Result<Options
             match c {
                 'n' => o.dry_run = true,
                 's' => o.silent = true,
-                'k' => o.keep_going = true,
-                'S' => o.keep_going = false,
+                'k' => {
+                    o.keep_going = true;
+                    o.stop = false;
+                }
+                'S' => {
+                    o.keep_going = false;
+                    o.stop = true;
+                }
                 'i' => o.ignore_errors = true,
                 'e' => o.env_override = true,
                 'r' => o.no_builtin_rules = true,

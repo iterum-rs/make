@@ -1,0 +1,2 @@
+description = "5.3.2 SHELL and MAKEFLAGS in recipes (19)"
+args = ["-n", "-i", "-r", "-R", "-S"]
