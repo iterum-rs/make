@@ -16,6 +16,8 @@ pub struct RecipeLine {
 pub struct Target {
     pub prereqs: Vec<String>,
     pub order_only: Vec<String>,
+    /// For each order-only prerequisite, how many normal ones precede it in the declared list.
+    pub oo_at: Vec<usize>,
     pub recipe: Vec<RecipeLine>,
     /// A recipe was given, possibly empty (`x: ;`).
     pub has_recipe: bool,
@@ -113,6 +115,34 @@ pub struct Rules {
     /// `vpath` directives in order: raw pattern and its directories.
     pub vpaths: Vec<(String, Vec<String>)>,
     pub pattern_vars: Vec<(String, TVar)>,
+}
+
+impl Target {
+    /// Add the prerequisites of one rule line, in declared order.
+    pub fn add_deps(&mut self, normal: Vec<String>, order: Vec<String>) {
+        self.prereqs.extend(normal);
+        let at = self.prereqs.len();
+        self.oo_at.extend(std::iter::repeat_n(at, order.len()));
+        self.order_only.extend(order);
+    }
+
+    /// The rule line that supplies the recipe moves its last `n` normal and `m` order-only
+    /// prerequisites in front of the ones from other lines.
+    pub fn promote_last(&mut self, n: usize, m: usize) {
+        if self.oo_at.len() != self.order_only.len() || n > self.prereqs.len() || m > self.order_only.len() {
+            return;
+        }
+        let old = self.order_only.len() - m;
+        for a in &mut self.oo_at[..old] {
+            *a += n;
+        }
+        for a in &mut self.oo_at[old..] {
+            *a = n;
+        }
+        self.prereqs.rotate_right(n);
+        self.order_only.rotate_right(m);
+        self.oo_at.rotate_right(m);
+    }
 }
 
 impl Rules {

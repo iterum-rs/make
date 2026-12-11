@@ -196,6 +196,8 @@ struct RuleCtx {
     group: Option<usize>,
     /// Where the rule line is.
     loc: Option<Loc>,
+    /// How many normal and order-only prerequisites the rule line gave.
+    deps: (usize, usize),
 }
 
 #[derive(Default)]
@@ -720,7 +722,7 @@ impl Make {
             }
             return;
         }
-        let (id, targets, group) = (rule.id, rule.targets.clone(), rule.group);
+        let (id, targets, group, deps) = (rule.id, rule.targets.clone(), rule.group, rule.deps);
         let rule_loc = rule.loc.clone().unwrap_or(loc.clone());
         self.rules.recipe_seen.insert(id);
         let mut regrouped: Vec<String> = Vec::new();
@@ -743,6 +745,7 @@ impl Make {
                 }
                 let tg = self.rules.entry(&t);
                 tg.recipe_rule = id;
+                tg.promote_last(deps.0, deps.1);
                 tg.recipe_loc = Some(loc.clone());
                 tg.has_recipe = true;
                 // A new recipe takes the target out of the group of the old one.
@@ -770,7 +773,7 @@ impl Make {
         self.rules.patterns.retain(|p| !(p.targets == rule.targets && p.prereqs == rule.prereqs));
         self.rules.patterns.push(rule);
         let idx = self.rules.patterns.len() - 1;
-        ctx.rule = Some(RuleCtx { targets: Vec::new(), id, pat: Some(idx), double: false, group: None, loc: None });
+        ctx.rule = Some(RuleCtx { targets: Vec::new(), id, pat: Some(idx), double: false, group: None, loc: None, deps: (0, 0) });
         if let Some(text) = inline {
             let loc = self.loc.clone().unwrap_or(Loc { file: String::new(), line: 0 });
             if text.is_empty() {
@@ -919,8 +922,7 @@ impl Make {
                 }
                 let tg = self.rules.entry(t);
                 tg.single = true;
-                tg.prereqs.extend(n2);
-                tg.order_only.extend(o2);
+                tg.add_deps(n2, o2);
                 tg.stem = Some(stem);
                 real.push(t.clone());
                 let default_unset = self.vars.get(".DEFAULT_GOAL").is_none_or(|v| v.value.is_empty());
@@ -1019,8 +1021,7 @@ impl Make {
                         let group = grouped.then(|| (id, targets.clone()));
                         tg.dc.push(DcRule { prereqs: normal.clone(), order_only: order.clone(), recipe: Vec::new(), group });
                     } else {
-                        tg.prereqs.extend(normal.iter().cloned());
-                        tg.order_only.extend(order.iter().cloned());
+                        tg.add_deps(normal.clone(), order.clone());
                     }
                     real.push(t.clone());
                     let default_unset = self.vars.get(".DEFAULT_GOAL").is_none_or(|v| v.value.is_empty());
@@ -1042,7 +1043,7 @@ impl Make {
             let loc = self.loc.clone().unwrap_or(Loc { file: String::new(), line: 0 });
             self.rules.group_pending.push((loc, id));
         }
-        ctx.rule = Some(RuleCtx { targets: real, id, pat: None, double, group, loc: self.loc.clone() });
+        ctx.rule = Some(RuleCtx { targets: real, id, pat: None, double, group, loc: self.loc.clone(), deps: (normal.len(), order.len()) });
         if let Some(text) = inline {
             let loc = self.loc.clone().unwrap_or(Loc { file: String::new(), line: 0 });
             let text = if text.is_empty() { None } else { Some(text) };

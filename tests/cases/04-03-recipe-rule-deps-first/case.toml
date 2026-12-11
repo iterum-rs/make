@@ -1,0 +1,3 @@
+description = "prerequisites of the rule line holding the recipe come first, order-only ones keep their place"
+args = []
+compare_tree = false

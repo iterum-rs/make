@@ -351,9 +351,23 @@ impl Make {
 
     /// Order in which the prerequisites of a target are visited: `(order_only, index)`. Normal ones first
     /// (explicit before implicit), then order-only ones; `--shuffle` permutes the whole list.
-    fn visit_order(&self, name: &str, normal: usize, n_impl: usize, order_only: usize) -> Vec<(bool, usize)> {
-        let mut v: Vec<(bool, usize)> = (n_impl..normal).chain(0..n_impl).map(|i| (false, i)).collect();
-        v.extend((0..order_only).map(|i| (true, i)));
+    fn visit_order(&self, name: &str, normal: usize, n_impl: usize, order_only: usize, oo_at: &[usize]) -> Vec<(bool, usize)> {
+        let mut v: Vec<(bool, usize)> = Vec::new();
+        if n_impl == 0 && oo_at.len() == order_only {
+            // Order-only prerequisites keep their place among the normal ones.
+            let mut next = 0;
+            for p in 0..normal {
+                while next < order_only && oo_at[next] <= p {
+                    v.push((true, next));
+                    next += 1;
+                }
+                v.push((false, p));
+            }
+            v.extend((next..order_only).map(|i| (true, i)));
+        } else {
+            v.extend((n_impl..normal).chain(0..n_impl).map(|i| (false, i)));
+            v.extend((0..order_only).map(|i| (true, i)));
+        }
         let serial = self.rules.notparallel_all || self.rules.notparallel.contains(name) || self.rules.get(name).is_some_and(|t| t.wait);
         if let (Some(mode), false) = (self.opts.shuffle.clone(), serial) {
             shuffle_slice(&mut v, &mode, name);
@@ -888,7 +902,7 @@ impl Make {
         let exists_before = group_mt.is_some();
         // Explicit prerequisites are brought up to date before the implicit rule's, but the lists
         // `$^` and `$?` keep the implicit ones first.
-        let visit = self.visit_order(name, rule.prereqs.len(), n_impl, rule.order_only.len());
+        let visit = self.visit_order(name, rule.prereqs.len(), n_impl, rule.order_only.len(), &rule.oo_at);
         let (mut normal_i, mut newer_i): (Vec<usize>, Vec<usize>) = (Vec::new(), Vec::new());
         let mut order_i: Vec<usize> = Vec::new();
         for (is_order, i) in visit {
@@ -1267,7 +1281,7 @@ impl Make {
             // Prerequisites are visited in `--shuffle` order but listed in declared order.
             let mut normal_i: Vec<(usize, String, bool)> = Vec::new();
             let mut order_i: Vec<(usize, String)> = Vec::new();
-            for (is_order, i) in self.visit_order(name, r.prereqs.len(), 0, r.order_only.len()) {
+            for (is_order, i) in self.visit_order(name, r.prereqs.len(), 0, r.order_only.len(), &[]) {
                 if is_order {
                     let p = &r.order_only[i];
                     let o = self.update(walk, p, Some(shown))?;
