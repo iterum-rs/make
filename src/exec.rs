@@ -219,7 +219,7 @@ impl Make {
                 for p in &prereqs {
                     let reachable = mtime(p).is_some()
                         || walk.mentioned.contains(p)
-                        || (chain && tp != "%" && self.find_implicit(walk, p, depth + 1, seen).is_some());
+                        || (chain && self.find_implicit(walk, p, depth + 1, seen).is_some());
                     if !reachable {
                         ok = false;
                         break;
@@ -294,6 +294,23 @@ impl Make {
     }
 
     fn update(&mut self, walk: &mut Walk, name: &str, needed_by: Option<&str>) -> R<Outcome> {
+        let mark = self.scope.len();
+        let mut add: Vec<crate::rules::TVar> = Vec::new();
+        for (pat, tv) in &self.rules.pattern_vars {
+            if crate::expand::pat_stem(pat, name).is_some() {
+                add.push(tv.clone());
+            }
+        }
+        if let Some(t) = self.rules.get(name) {
+            add.extend(t.vars.iter().cloned());
+        }
+        self.scope.extend(add);
+        let r = self.update_inner(walk, name, needed_by);
+        self.scope.truncate(mark);
+        r
+    }
+
+    fn update_inner(&mut self, walk: &mut Walk, name: &str, needed_by: Option<&str>) -> R<Outcome> {
         if let Some(o) = walk.done.get(name) {
             return Ok(*o);
         }
@@ -316,6 +333,7 @@ impl Make {
         if !has_recipe && !phony {
             chosen = self.find_implicit(walk, name, 0, &mut Vec::new());
         }
+        let mut n_impl = 0usize;
         let rule = match (explicit, chosen) {
             (None, None) => {
                 let o = self.update_without_rule(name, needed_by, own_mtime)?;
@@ -326,6 +344,7 @@ impl Make {
             (e, Some(c)) => {
                 let mut t = e.unwrap_or_default();
                 let pr = &self.rules.patterns[c.rule];
+                n_impl = c.prereqs.len();
                 let mut prereqs = c.prereqs.clone();
                 prereqs.extend(t.prereqs.iter().cloned());
                 let mut order = c.order.clone();
@@ -362,16 +381,19 @@ impl Make {
         };
         walk.stack.push(name.to_string());
         let mut failed = false;
-        let mut normal: Vec<String> = Vec::new();
-        let mut newer: Vec<String> = Vec::new();
         let mut any_remade = false;
         let exists_before = own_mtime.is_some();
-        for p in &rule.prereqs {
+        // Explicit prerequisites are brought up to date before the implicit rule's, but the lists
+        // `$^` and `$?` keep the implicit ones first.
+        let idxs: Vec<usize> = (n_impl..rule.prereqs.len()).chain(0..n_impl).collect();
+        let (mut normal_i, mut newer_i): (Vec<usize>, Vec<usize>) = (Vec::new(), Vec::new());
+        for i in idxs {
+            let p = &rule.prereqs[i];
             let o = self.update(walk, p, Some(name))?;
             if o.dropped {
                 continue;
             }
-            normal.push(p.clone());
+            normal_i.push(i);
             failed |= o.failed;
             any_remade |= o.remade;
             let newer_file = match (mtime(p), own_mtime) {
@@ -379,9 +401,13 @@ impl Make {
                 _ => false,
             };
             if o.remade || !exists_before || newer_file {
-                newer.push(p.clone());
+                newer_i.push(i);
             }
         }
+        normal_i.sort_unstable();
+        newer_i.sort_unstable();
+        let normal: Vec<String> = normal_i.iter().map(|&i| rule.prereqs[i].clone()).collect();
+        let newer: Vec<String> = newer_i.iter().map(|&i| rule.prereqs[i].clone()).collect();
         let mut order = Vec::new();
         for p in &rule.order_only {
             let o = self.update(walk, p, Some(name))?;
@@ -528,9 +554,33 @@ impl Make {
         let stem = stem.map(String::from).unwrap_or_else(|| explicit_stem(&self.rules.suffixes, target));
         self.auto.insert("*".into(), stem);
         self.auto.insert("%".into(), String::new());
+        let saved = match self.apply_scope() {
+            Ok(s) => s,
+            Err(f) => {
+                self.auto.clear();
+                return Err(RecipeError::Fatal(f));
+            }
+        };
         let result = self.run_lines(target, recipe);
+        for (n, v) in saved.into_iter().rev() {
+            self.restore(&n, v);
+        }
         self.auto.clear();
         result
+    }
+
+    /// Apply the target-specific variables in force; returns what to restore afterwards.
+    fn apply_scope(&mut self) -> R<Vec<(String, Option<crate::vars::Var>)>> {
+        let mut saved = Vec::new();
+        for tv in self.scope.clone() {
+            let name = self.expand(&tv.name)?.trim().to_string();
+            saved.push((name, None));
+            let last = saved.len() - 1;
+            saved[last].1 = self.vars.get(&saved[last].0).cloned();
+            let origin = if tv.overriding { Origin::Override } else { Origin::File };
+            self.assign(&tv.name, tv.op, &tv.rhs, origin)?;
+        }
+        Ok(saved)
     }
 
     fn run_lines(&mut self, target: &str, recipe: &[RecipeLine]) -> Result<(), RecipeError> {

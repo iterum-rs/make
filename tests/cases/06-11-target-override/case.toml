@@ -1,0 +1,2 @@
+description = "override and command-line precedence of target variables"
+args = ["V=cmd"]

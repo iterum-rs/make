@@ -38,6 +38,8 @@ pub struct Make {
     pub recipe_prefix: char,
     /// Count of command lines run (or printed under `-n`).
     pub ran: u64,
+    /// Target-specific variables in force for the target being updated (outermost first).
+    pub scope: Vec<crate::rules::TVar>,
     /// Included makefiles that could not be opened: (where, name, optional).
     pub missing_includes: Vec<(Loc, String, bool)>,
     /// Makefiles read so far, in order (candidates for remaking).
@@ -64,6 +66,7 @@ impl Make {
             auto: HashMap::new(),
             recipe_prefix: '\t',
             ran: 0,
+            scope: Vec::new(),
             missing_includes: Vec::new(),
             makefiles_read: Vec::new(),
             orig_cwd: std::env::current_dir().ok(),

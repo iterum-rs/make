@@ -2,7 +2,7 @@
 
 use crate::expand::{find_close, words};
 use crate::messages::{self, R};
-use crate::rules::{DcRule, PatRule, RecipeLine};
+use crate::rules::{DcRule, PatRule, RecipeLine, TVar};
 use crate::state::{Loc, Make};
 use crate::vars::{Flavor, Origin};
 
@@ -616,9 +616,30 @@ impl Make {
         }
         let semi = find_top(after, b';');
         let prereq_raw = semi.map_or(after, |p| &after[..p]);
-        if split_assignment(prereq_raw).is_some() {
-            // TODO(milestone 2): target-specific variables.
-            return self.fail(|l, lab| messages::not_implemented(l, lab, "target-specific variables"));
+        {
+            let (mut overriding, mut body) = (false, prereq_raw.trim_start());
+            loop {
+                let (w, r) = first_word(body);
+                match w {
+                    "override" => overriding = true,
+                    "private" => {}
+                    _ => break,
+                }
+                body = r;
+            }
+            if let Some((lhs_v, op, rhs_v)) = split_assignment(body) {
+                let targets_s = self.expand(lhs)?;
+                let tv = TVar { name: lhs_v.trim().to_string(), op, rhs: rhs_v.trim_start().to_string(), overriding };
+                for t in words(&targets_s) {
+                    if t.contains('%') {
+                        self.rules.pattern_vars.push((t.to_string(), tv.clone()));
+                    } else {
+                        self.rules.entry(t).vars.push(tv.clone());
+                    }
+                }
+                ctx.rule = None;
+                return Ok(());
+            }
         }
         let static_split = find_top(prereq_raw, b':');
         let inline: Option<String> = semi.map(|p| {

@@ -467,7 +467,7 @@ impl Make {
         Ok(out.join(" "))
     }
 
-    fn restore(&mut self, name: &str, saved: Option<crate::vars::Var>) {
+    pub(crate) fn restore(&mut self, name: &str, saved: Option<crate::vars::Var>) {
         self.vars.remove(name);
         if let Some(v) = saved {
             self.vars.set(name, v.value, v.flavor, v.origin);

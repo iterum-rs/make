@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use crate::reader::AssignOp;
 use crate::state::Loc;
 
 #[derive(Clone, Debug)]
@@ -25,6 +26,17 @@ pub struct Target {
     pub stem: Option<String>,
     /// Double-colon rules, each independent.
     pub dc: Vec<DcRule>,
+    /// Target-specific variables, in definition order.
+    pub vars: Vec<TVar>,
+}
+
+/// A target-specific or pattern-specific variable assignment (name and value unexpanded).
+#[derive(Clone, Debug)]
+pub struct TVar {
+    pub name: String,
+    pub op: AssignOp,
+    pub rhs: String,
+    pub overriding: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -63,6 +75,7 @@ pub struct Rules {
     pub secondary: HashSet<String>,
     pub secondary_all: bool,
     pub delete_on_error: bool,
+    pub pattern_vars: Vec<(String, TVar)>,
 }
 
 impl Rules {
