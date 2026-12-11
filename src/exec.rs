@@ -651,7 +651,8 @@ impl Make {
                 }
             } else if self.ran == before {
                 let t = self.rules.get(g);
-                let has_cmds = t.is_some_and(|t| t.has_recipe || t.dc.iter().any(|d| !d.recipe.is_empty())) || walk.implicit.contains(g);
+                let has_cmds = t.is_some_and(|t| t.has_recipe || t.dc.iter().any(|d| !d.recipe.is_empty())) || walk.implicit.contains(g)
+                    || (t.is_none() && self.rules.get(".DEFAULT").is_some_and(|d| d.has_recipe));
                 let msg = if has_cmds && !self.rules.phony.contains(g) {
                     messages::up_to_date(&self.label(), &shown)
                 } else {
