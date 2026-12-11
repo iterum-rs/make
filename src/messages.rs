@@ -228,9 +228,10 @@ pub fn usage(prog: &str) -> String {
     format!("Usage: {prog} [options] [target] ...\n{USAGE_BODY}")
 }
 
-/// The first line keeps GNU's "GNU Make X.Y[.Z]" shape because scripts (and GNU's own test driver) parse it.
-pub const VERSION: &str = "GNU Make 4.4.1\n\
-iterum-make 0.0.0: clean-room rewrite targeting GNU make 4.4.1 behaviour.\n\
+/// The first line starts with "GNU Make X.Y.Z" because scripts and GNU's test driver look for it, then says
+/// plainly that this is not GNU make.
+pub const VERSION: &str = "GNU Make 4.4.1 compatible (iterum-make 0.0.0)\n\
+Clean-room rewrite in Rust; not GNU make.\n\
 License MIT.\n";
 
 pub fn missing_endef(loc: Option<&Loc>, label: &str) -> Fatal {
