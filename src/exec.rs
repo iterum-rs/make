@@ -1499,14 +1499,16 @@ impl Make {
         }
         for (line, expanded) in pieces.iter().map(|(l, e)| (*l, e)) {
             self.loc = Some(line.loc.clone());
-            let mut s = expanded.trim_start();
+            // Under `.ONESHELL` a newline after the prefixes starts the script (it stays).
+            let oneshell = self.rules.oneshell;
+            let mut s = if oneshell { expanded.trim_start_matches([' ', '\t']) } else { expanded.trim_start() };
             let (mut silent, mut ignore, mut force) = (false, false, false);
             while let Some(c) = s.chars().next() {
                 match c {
                     '@' => silent = true,
                     '-' => ignore = true,
                     '+' => force = true,
-                    c if c.is_whitespace() => {}
+                    c if c.is_whitespace() && !(oneshell && c == '\n') => {}
                     _ => break,
                 }
                 s = &s[c.len_utf8()..];

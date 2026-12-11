@@ -1,0 +1,2 @@
+description = "5.3.1 .ONESHELL: a first line holding only prefixes keeps the newline"
+args = ["all", "b", "c"]
