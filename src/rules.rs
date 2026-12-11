@@ -23,6 +23,15 @@ pub struct Target {
     pub recipe_loc: Option<Loc>,
     /// Stem of a static pattern rule.
     pub stem: Option<String>,
+    /// Double-colon rules, each independent.
+    pub dc: Vec<DcRule>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct DcRule {
+    pub prereqs: Vec<String>,
+    pub order_only: Vec<String>,
+    pub recipe: Vec<RecipeLine>,
 }
 
 /// An implicit (pattern) rule.

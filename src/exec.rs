@@ -264,7 +264,7 @@ impl Make {
                 }
             } else if self.ran == before {
                 let t = self.rules.get(g);
-                let has_cmds = t.is_some_and(|t| t.has_recipe) || walk.implicit.contains(g);
+                let has_cmds = t.is_some_and(|t| t.has_recipe || t.dc.iter().any(|d| !d.recipe.is_empty())) || walk.implicit.contains(g);
                 let msg = if has_cmds && !self.rules.phony.contains(g) {
                     messages::up_to_date(&self.label(), g)
                 } else {
@@ -305,6 +305,11 @@ impl Make {
         }
         let own_mtime = mtime(name);
         let phony = self.rules.phony.contains(name);
+        if self.rules.get(name).is_some_and(|t| !t.dc.is_empty()) {
+            let o = self.update_double(walk, name)?;
+            walk.done.insert(name.to_string(), o);
+            return Ok(o);
+        }
         let explicit = self.rules.get(name).cloned();
         let has_recipe = explicit.as_ref().is_some_and(|r| r.has_recipe);
         let mut chosen = None;
@@ -405,6 +410,61 @@ impl Make {
             }
         }
         walk.done.insert(name.to_string(), outcome);
+        Ok(outcome)
+    }
+
+    /// Double-colon target: every rule is considered on its own (manual 4.13).
+    fn update_double(&mut self, walk: &mut Walk, name: &str) -> R<Outcome> {
+        let phony = self.rules.phony.contains(name);
+        let rules = self.rules.get(name).map(|t| t.dc.clone()).unwrap_or_default();
+        let mut outcome = Outcome::default();
+        walk.stack.push(name.to_string());
+        let own = mtime(name);
+        for r in rules {
+            let (mut failed, mut any_remade) = (false, false);
+            let (mut normal, mut newer, mut order) = (Vec::new(), Vec::new(), Vec::new());
+            for p in &r.prereqs {
+                let o = self.update(walk, p, Some(name))?;
+                if o.dropped {
+                    continue;
+                }
+                normal.push(p.clone());
+                failed |= o.failed;
+                any_remade |= o.remade;
+                let newer_file = matches!((mtime(p), own), (Some(pm), Some(tm)) if pm > tm);
+                if o.remade || own.is_none() || newer_file {
+                    newer.push(p.clone());
+                }
+            }
+            for p in &r.order_only {
+                let o = self.update(walk, p, Some(name))?;
+                if !o.dropped {
+                    order.push(p.clone());
+                    failed |= o.failed;
+                }
+            }
+            if failed {
+                outcome.failed = true;
+                continue;
+            }
+            let needs = phony || own.is_none() || r.prereqs.is_empty() || any_remade || !newer.is_empty() || self.opts.always_make;
+            if needs && !r.recipe.is_empty() {
+                outcome.remade = true;
+                if let Err(e) = self.run_recipe(name, &r.recipe, &normal, &newer, &order, None) {
+                    if self.opts.keep_going && matches!(e, RecipeError::Failed(_)) {
+                        if let RecipeError::Failed(line) = e {
+                            self.err(&line);
+                        }
+                        outcome.failed = true;
+                        outcome.own_failure = true;
+                    } else {
+                        walk.stack.pop();
+                        return Err(e.into_fatal());
+                    }
+                }
+            }
+        }
+        walk.stack.pop();
         Ok(outcome)
     }
 

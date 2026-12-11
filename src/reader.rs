@@ -2,7 +2,7 @@
 
 use crate::expand::{find_close, words};
 use crate::messages::{self, R};
-use crate::rules::{PatRule, RecipeLine};
+use crate::rules::{DcRule, PatRule, RecipeLine};
 use crate::state::{Loc, Make};
 use crate::vars::{Flavor, Origin};
 
@@ -144,6 +144,7 @@ struct RuleCtx {
     id: usize,
     /// Index into `Rules::patterns` when the rule is a pattern rule.
     pat: Option<usize>,
+    double: bool,
 }
 
 #[derive(Default)]
@@ -524,6 +525,16 @@ impl Make {
 
     fn add_recipe_line(&mut self, ctx: &mut Ctx, loc: Loc, text: Option<String>) {
         let Some(rule) = ctx.rule.as_ref() else { return };
+        if rule.double {
+            for t in rule.targets.clone() {
+                if let Some(d) = self.rules.entry(&t).dc.last_mut() {
+                    if let Some(text) = &text {
+                        d.recipe.push(RecipeLine { loc: loc.clone(), text: text.clone() });
+                    }
+                }
+            }
+            return;
+        }
         if let Some(i) = rule.pat {
             if let (Some(text), Some(p)) = (text, self.rules.patterns.get_mut(i)) {
                 p.recipe.push(RecipeLine { loc, text });
@@ -561,7 +572,7 @@ impl Make {
         self.rules.patterns.retain(|p| !(p.targets == rule.targets && p.prereqs == rule.prereqs));
         self.rules.patterns.push(rule);
         let idx = self.rules.patterns.len() - 1;
-        ctx.rule = Some(RuleCtx { targets: Vec::new(), id, pat: Some(idx) });
+        ctx.rule = Some(RuleCtx { targets: Vec::new(), id, pat: Some(idx), double: false });
         if let Some(text) = inline {
             if !text.is_empty() {
                 let loc = self.loc.clone().unwrap_or(Loc { file: String::new(), line: 0 });
@@ -594,10 +605,10 @@ impl Make {
 
     fn add_rule(&mut self, ctx: &mut Ctx, line: &str, joined: &str, colon: usize) -> R<()> {
         let lhs = &line[..colon];
-        let after = &line[colon + 1..];
-        if after.starts_with(':') {
-            // TODO(milestone 2): double-colon rules.
-            return self.fail(|l, lab| messages::not_implemented(l, lab, "double-colon rules"));
+        let mut after = &line[colon + 1..];
+        let double = after.starts_with(':');
+        if double {
+            after = &after[1..];
         }
         if lhs.trim_end().ends_with('&') {
             // TODO(milestone 2): grouped targets.
@@ -708,8 +719,12 @@ impl Make {
                 }
                 _ => {
                     let tg = self.rules.entry(t);
-                    tg.prereqs.extend(normal.iter().cloned());
-                    tg.order_only.extend(order.iter().cloned());
+                    if double {
+                        tg.dc.push(DcRule { prereqs: normal.clone(), order_only: order.clone(), recipe: Vec::new() });
+                    } else {
+                        tg.prereqs.extend(normal.iter().cloned());
+                        tg.order_only.extend(order.iter().cloned());
+                    }
                     real.push(t.clone());
                     let default_unset = self.vars.get(".DEFAULT_GOAL").is_none_or(|v| v.value.is_empty());
                     if default_unset && (!t.starts_with('.') || t.contains('/')) {
@@ -718,7 +733,7 @@ impl Make {
                 }
             }
         }
-        ctx.rule = Some(RuleCtx { targets: real, id, pat: None });
+        ctx.rule = Some(RuleCtx { targets: real, id, pat: None, double });
         if let Some(text) = inline {
             let loc = self.loc.clone().unwrap_or(Loc { file: String::new(), line: 0 });
             let text = if text.is_empty() { None } else { Some(text) };

@@ -78,6 +78,12 @@ fn copy_dir(src: &Path, dst: &Path) -> std::io::Result<()> {
             copy_dir(&entry.path(), &to)?;
         } else {
             fs::copy(entry.path(), &to)?;
+            // Keep modification times: some cases depend on them.
+            if let Ok(t) = entry.metadata().and_then(|m| m.modified()) {
+                if let Ok(f) = fs::OpenOptions::new().write(true).open(&to) {
+                    let _ = f.set_modified(t);
+                }
+            }
         }
     }
     Ok(())

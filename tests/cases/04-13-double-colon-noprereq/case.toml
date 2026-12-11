@@ -1,0 +1,2 @@
+description = "double-colon rule without prerequisites always runs"
+args = ["-n", "log"]

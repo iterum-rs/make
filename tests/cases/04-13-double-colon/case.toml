@@ -1,0 +1,3 @@
+description = "double-colon rules run independently"
+args = []
+compare_tree = true
