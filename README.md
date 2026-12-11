@@ -21,7 +21,7 @@ Details: [`docs/verification.md`](docs/verification.md). Design: [`docs/architec
 
 ```sh
 cargo build -p iterum-make                     # program under test: target/debug/iterum-make
-cargo run -q -p difftest -- [-v] [--filter SUBSTR] [--make-under-test PATH]
+cargo run -q -p difftest -- [-v] [--filter SUBSTR] [--make-under-test PATH] [--oracle PATH]
 cargo run -q -p difftest -- --update-known-failures
 cargo test -p difftest
 ```
@@ -30,6 +30,13 @@ Each case in `tests/cases/<section-slug>/` (makefiles, inputs, `case.toml`) is r
 program under test in scratch copies, then exit status, stdout, stderr (and optionally the file tree) are
 compared. `tests/known-failures.txt` lists the cases expected to fail; `difftest` exits 1 on any regression
 or unexpected pass. `-v` prints a diff for each regression.
+
+## Upstream suite and CI
+
+`.github/workflows/ci.yml` builds GNU make 4.4.1 (pinned checksum) as the oracle, runs build, tests, clippy and the
+harness (`--oracle PATH`), then the upstream suite. `tools/upstream/run.sh [PROGRAM]` runs GNU make's own test suite
+as a black box against PROGRAM and writes `upstream-results.json` (per-test `ok`/`FAILED`); `tools/upstream/summarize`
+renders it as a markdown table. The tarball is never read, only the per-test result lines of the run.
 
 ## Clean-room
 
