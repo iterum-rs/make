@@ -1,0 +1,3 @@
+description = ".FEATURES lists the supported features in GNU make order"
+args = []
+compare_tree = false

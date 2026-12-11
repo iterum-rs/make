@@ -66,7 +66,7 @@ pub const VARS: &[(&str, &str)] = &[
 ];
 
 /// Value of `.FEATURES`: only what this program implements (the upstream suite skips tests of missing features).
-pub const FEATURES: &str = "target-specific order-only second-expansion else-if shortest-stem undefine nocomment shell-export extra-prereqs oneshell grouped-target notintermediate";
+pub const FEATURES: &str = "target-specific order-only second-expansion else-if shortest-stem undefine oneshell nocomment grouped-target extra-prereqs notintermediate shell-export";
 
 /// Built-in pattern rules as makefile text.
 pub const RULES: &str = "\
