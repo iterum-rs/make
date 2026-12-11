@@ -658,8 +658,7 @@ impl Make {
         let gone: Vec<String> = made
             .into_iter()
             .filter(|f| {
-                !self.rules.precious_all
-                    && !self.rules.precious.contains(f)
+                !self.rules.precious.contains(f)
                     && (self.opts.dry_run || std::path::Path::new(f).exists())
             })
             .collect();
