@@ -1,0 +1,2 @@
+description = "double-colon rule without prerequisites never remakes a makefile"
+args = []

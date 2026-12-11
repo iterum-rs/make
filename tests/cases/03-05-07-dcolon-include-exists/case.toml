@@ -1,0 +1,2 @@
+description = "double-colon makefile rule is not run for an existing include"
+args = []

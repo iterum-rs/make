@@ -172,7 +172,7 @@ impl Make {
         let mut restart = false;
         let read: Vec<String> = self.makefiles_read.clone();
         for f in read {
-            if self.rules.get(&f).is_some() {
+            if self.remakes(&f) {
                 let o = self.remake_makefile(&f)?;
                 restart |= o.remade && !o.failed;
             }
@@ -180,14 +180,19 @@ impl Make {
         let missing = std::mem::take(&mut self.missing_includes);
         let mut failed = false;
         for (loc, name, optional) in missing {
-            if self.rules.get(&name).is_some() {
+            if self.remakes(&name) {
                 let o = self.remake_makefile(&name)?;
                 if o.failed {
                     failed = true;
-                } else if std::path::Path::new(&name).exists() {
-                    restart |= o.remade;
+                } else if o.remade || std::path::Path::new(&name).exists() {
+                    restart |= o.remade && std::path::Path::new(&name).exists();
                     continue;
                 }
+            } else if self.rules.get(&name).is_some() && !optional {
+                // A rule exists but may not rebuild makefiles: only the open error is reported.
+                self.err(&messages::include_missing(&loc, &name));
+                failed = true;
+                continue;
             }
             if optional || failed {
                 continue;
@@ -208,6 +213,18 @@ impl Make {
             self.restart();
         }
         Ok(false)
+    }
+
+    /// Whether a makefile has a rule that may rebuild it. Double-colon rules without prerequisites never do
+    /// (observed on GNU make), which also avoids restarting forever.
+    fn remakes(&self, name: &str) -> bool {
+        if self.rules.phony.contains(name) {
+            return false;
+        }
+        match self.rules.get(name) {
+            Some(t) => t.dc.is_empty() || t.dc.iter().any(|d| !d.prereqs.is_empty()),
+            None => self.rules.get(".DEFAULT").is_some(),
+        }
     }
 
     /// Re-execute from scratch (manual 3.5), counting restarts in `MAKE_RESTARTS`.
