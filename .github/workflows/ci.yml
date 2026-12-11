@@ -1,0 +1,88 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+env:
+  CARGO_TERM_COLOR: always
+  GNU_MAKE_VERSION: "4.4.1"
+  GNU_MAKE_SHA256: dd16fb1d67bfab79a72f5e8390735c49e3e8e70b4945a15ab1f81ddb78658fb3
+
+jobs:
+  # GNU make 4.4.1 built from the official tarball: the oracle of the differential harness.
+  # Only the built binary is cached; the tarball is checked against its pinned checksum.
+  oracle:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Restore cached oracle
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: oracle/make
+          key: gnu-make-${{ env.GNU_MAKE_VERSION }}-${{ env.GNU_MAKE_SHA256 }}
+      - name: Build GNU make ${{ env.GNU_MAKE_VERSION }}
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          curl -sSfL -o make.tar.gz "https://ftp.gnu.org/gnu/make/make-${GNU_MAKE_VERSION}.tar.gz"
+          echo "${GNU_MAKE_SHA256}  make.tar.gz" | sha256sum -c -
+          mkdir src build oracle
+          tar -xzf make.tar.gz -C src --strip-components=1
+          (cd build && ../src/configure --disable-nls >/dev/null && make -j"$(nproc)" >/dev/null)
+          cp build/make oracle/make
+      - name: Check the oracle
+        run: oracle/make --version | head -1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: oracle
+          path: oracle/make
+          retention-days: 1
+
+  build-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --workspace
+      - run: cargo test --workspace
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      # `cargo fmt --check` is skipped for now: the code base is not rustfmt-formatted yet.
+
+  difftest:
+    needs: oracle
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/download-artifact@v4
+        with:
+          name: oracle
+          path: oracle
+      - run: chmod +x oracle/make
+      - run: cargo build --workspace
+      - name: Differential harness against the pinned oracle
+        run: cargo run -q -p difftest -- -v --oracle "$PWD/oracle/make"
+
+  # GNU make's own test suite, as a black box (see docs/verification.md section 4). Test failures are a
+  # metric and do not fail the job; script errors (download, checksum, build) do.
+  upstream:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build -p iterum-make
+      - name: Run the upstream suite
+        run: tools/upstream/run.sh target/debug/iterum-make
+      - name: Summary
+        run: tools/upstream/summarize upstream-results.json >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: upstream-results
+          path: upstream-results.json
