@@ -1,0 +1,12 @@
+[package]
+name = "iterum-make"
+version = "0.0.0"
+edition = "2024"
+license = "MIT"
+description = "GNU make, rewritten in Rust (clean-room, drop-in)"
+repository = "https://github.com/iterum-rs/make"
+rust-version = "1.85"
+
+[[bin]]
+name = "iterum-make"
+path = "src/main.rs"
