@@ -1,0 +1,3 @@
+description = "a bar produced by second expansion starts the order-only list"
+args = []
+compare_tree = false

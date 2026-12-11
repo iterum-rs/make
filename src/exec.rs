@@ -1213,25 +1213,57 @@ impl Make {
         self.auto.insert("@".into(), name.to_string());
         self.auto.insert("*".into(), stem);
         let mut result = Ok(());
-        let pass = |this: &mut Self, list: &[String], from: usize| -> R<Vec<String>> {
-            let mut out: Vec<String> = list[..from.min(list.len())].to_vec();
-            for w in &list[from.min(list.len())..] {
-                if w.contains('$') {
+        // Expand each word of a list; `starts[k]` is where the output of word `k` begins, and the words after
+        // a `|` of an expanded prerequisite are returned apart: they are order-only.
+        let pass = |this: &mut Self, list: &[String], from: usize, split: bool| -> R<(Vec<String>, Vec<usize>, Vec<String>)> {
+            let from = from.min(list.len());
+            let mut out: Vec<String> = list[..from].to_vec();
+            let mut starts: Vec<usize> = (0..from).collect();
+            let mut spill: Vec<String> = Vec::new();
+            let mut after_bar = false;
+            for w in &list[from..] {
+                starts.push(out.len());
+                let words = if w.contains('$') {
                     let e = this.expand(w)?;
-                    out.extend(crate::expand::words(&e).into_iter().map(crate::reader::norm_name));
+                    crate::expand::words(&e).into_iter().map(crate::reader::norm_name).collect()
                 } else {
-                    out.push(w.clone());
+                    vec![w.clone()]
+                };
+                for x in words {
+                    if split && x == "|" && w.contains('$') {
+                        after_bar = true;
+                    } else if after_bar {
+                        spill.push(x);
+                    } else {
+                        out.push(x);
+                    }
                 }
             }
-            Ok(out)
+            starts.push(out.len());
+            Ok((out, starts, spill))
         };
-        match pass(self, &rule.prereqs, skip) {
-            Ok(v) => rule.prereqs = v,
+        let valid = rule.oo_at.len() == rule.order_only.len();
+        let old_at = if valid { rule.oo_at.clone() } else { vec![rule.prereqs.len(); rule.order_only.len()] };
+        match pass(self, &rule.prereqs, skip, true) {
+            Ok((v, starts, spill)) => {
+                rule.oo_at = old_at.iter().map(|&a| starts[a.min(starts.len() - 1)]).collect();
+                rule.prereqs = v;
+                rule.order_only.extend(spill.iter().cloned());
+                rule.oo_at.extend(std::iter::repeat_n(rule.prereqs.len(), spill.len()));
+            }
             Err(e) => result = Err(e),
         }
         if result.is_ok() {
-            match pass(self, &rule.order_only, 0) {
-                Ok(v) => rule.order_only = v,
+            match pass(self, &rule.order_only, 0, false) {
+                Ok((v, starts, _)) => {
+                    let at = rule.oo_at.clone();
+                    let mut new_at = Vec::with_capacity(v.len());
+                    for (k, a) in at.iter().enumerate() {
+                        new_at.extend(std::iter::repeat_n(*a, starts[k + 1] - starts[k]));
+                    }
+                    rule.order_only = v;
+                    rule.oo_at = new_at;
+                }
                 Err(e) => result = Err(e),
             }
         }
