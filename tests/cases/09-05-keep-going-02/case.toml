@@ -1,0 +1,2 @@
+description = "9.? keep going, ignore errors and question mode (2)"
+args = ["--shuffle=3", "-k", "bad", "good"]

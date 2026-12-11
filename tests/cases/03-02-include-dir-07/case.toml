@@ -1,0 +1,2 @@
+description = "3.2 -I search path and .INCLUDE_DIRS (7)"
+args = ["-Iinc2//"]

@@ -1,0 +1,2 @@
+description = "5.? invalid debug flag"
+args = ["--debug=x"]

@@ -1,0 +1,2 @@
+description = "5.? --load-average and --max-load without value"
+args = ["--max-load", "--load-average=2", "foo"]

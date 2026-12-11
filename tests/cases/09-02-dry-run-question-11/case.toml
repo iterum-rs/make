@@ -1,0 +1,3 @@
+description = "9.2 -n, -q and -s with continuation, recursive and implicit-rule recipes (11)"
+args = ["-q", "j"]
+compare_tree = true

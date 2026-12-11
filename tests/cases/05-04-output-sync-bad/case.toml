@@ -1,0 +1,2 @@
+description = "5.? invalid output-sync type"
+args = ["-Ofoo"]

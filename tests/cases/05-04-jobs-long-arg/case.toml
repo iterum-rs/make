@@ -1,0 +1,2 @@
+description = "5.? --jobs takes a following number"
+args = ["--jobs", "2", "foo"]

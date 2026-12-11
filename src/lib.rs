@@ -56,7 +56,6 @@ pub fn run(argv: Vec<String>) -> i32 {
             Err(f) => report(&mk, &f),
         };
     }
-    mk.announce();
     if mk.entered.get() {
         let cwd = cwd_string();
         mk.out(&messages::leaving(&mk.label(), &cwd));
@@ -80,6 +79,10 @@ fn cwd_string() -> String {
 }
 
 fn report(mk: &Make, f: &Fatal) -> i32 {
+    if f.0.is_empty() {
+        // `-q` found something to remake.
+        return 1;
+    }
     mk.flush();
     mk.err(&f.0);
     2
@@ -92,6 +95,35 @@ impl Make {
         let o = &self.opts;
         let implicit = (!o.dirs.is_empty() || self.level > 0) && !o.silent;
         self.want_dir.set((o.print_directory || implicit) && !o.no_print_directory);
+    }
+
+    /// The include search path (`.INCLUDE_DIRS`): the `-I` directories that exist, listed as given (an exact
+    /// repeat is dropped, a trailing slash is not part of the name), then the system directories; `-I-` clears
+    /// everything before it and the system directories too.
+    pub fn include_dirs_list(&self) -> Vec<String> {
+        let mut dirs: Vec<String> = Vec::new();
+        let mut seen: Vec<&String> = Vec::new();
+        let mut system = true;
+        for d in &self.opts.include_dirs {
+            if d == "-" {
+                dirs.clear();
+                seen.clear();
+                system = false;
+                continue;
+            }
+            if seen.contains(&d) {
+                continue;
+            }
+            seen.push(d);
+            let t = if d.len() > 1 { d.trim_end_matches('/') } else { d.as_str() };
+            if std::path::Path::new(t).is_dir() {
+                dirs.push(t.to_string());
+            }
+        }
+        if system {
+            dirs.extend(["/usr/local/include".to_string(), "/usr/include".to_string()]);
+        }
+        dirs
     }
 
     fn change_directories(&mut self) -> R<()> {
@@ -126,20 +158,7 @@ impl Make {
         self.set_builtin(".LOADED", "", Origin::Default);
         self.set_builtin(".VARIABLES", "", Origin::Default);
         self.set_builtin(".RECIPEPREFIX", "", Origin::Default);
-        // Only existing directories are listed, once each, without a trailing slash.
-        let mut dirs: Vec<String> = Vec::new();
-        for d in &self.opts.include_dirs {
-            let d = if d.len() > 1 { d.trim_end_matches('/') } else { d.as_str() };
-            if std::path::Path::new(d).is_dir() && !dirs.iter().any(|x| x == d) {
-                dirs.push(d.to_string());
-            }
-        }
-        if self.opts.include_dirs.iter().any(|d| d == "-") {
-            // Observed: `-I-` empties the list, defaults included.
-            dirs.clear();
-        } else {
-            dirs.extend(["/usr/local/include".to_string(), "/usr/include".to_string()]);
-        }
+        let dirs = self.include_dirs_list();
         self.set_builtin(".INCLUDE_DIRS", &dirs.join(" "), Origin::Default);
         if !self.opts.no_builtin_vars {
             self.vars.set(".LIBPATTERNS", "lib%.so lib%.a".into(), Flavor::Recursive, Origin::Default);

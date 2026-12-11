@@ -467,7 +467,9 @@ impl Make {
             })
             .collect();
         if !gone.is_empty() {
-            self.out(&format!("rm {}", gone.join(" ")));
+            if !self.opts.silent {
+                self.out(&format!("rm {}", gone.join(" ")));
+            }
             if !self.opts.dry_run {
                 for f in &gone {
                     let _ = std::fs::remove_file(f);
@@ -1014,9 +1016,14 @@ impl Make {
                 self.touch_skipped += 1;
                 continue;
             }
-            self.ran += 1;
-            if self.questioning() && !(force || recursive) {
-                continue;
+            if self.questioning() {
+                // `-q`: recursive lines run as usual; the first other line means the target is out of date and
+                // ends the whole run with status 1.
+                if !(force || recursive) {
+                    return Err(RecipeError::Question);
+                }
+            } else {
+                self.ran += 1;
             }
             if !silent || self.opts.dry_run {
                 self.out(s);
@@ -1027,10 +1034,14 @@ impl Make {
             let ended = self.run_command(s).map_err(RecipeError::Fatal)?;
             if !matches!(ended, Ended::Code(0)) {
                 let loc = line.loc.clone();
-                let msg = match ended {
+                // With `--shuffle`, failures name the mode so the run can be repeated.
+                let mut msg = match ended {
                     Ended::Code(c) => messages::recipe_failed(&self.label(), &loc, target, &format!("Error {c}"), ignore),
                     Ended::Signal(n) => messages::recipe_failed(&self.label(), &loc, target, &signal_name(n), ignore),
                 };
+                if let Some(mode) = &self.opts.shuffle {
+                    msg.push_str(&format!(" shuffle={mode}"));
+                }
                 if ignore {
                     // GNU make hides the "(ignored)" notice under -s.
                     if !self.opts.silent {
@@ -1046,12 +1057,12 @@ impl Make {
 
     /// Run one recipe line; returns the exit status (127 when the program cannot be found).
     fn run_command(&mut self, cmd: &str) -> R<Ended> {
-        self.flush();
         // Observed: with an `sh`-named shell, a line holding only `:` never starts it.
         let shell_is_sh = self.shell_and_flags()?.first().is_some_and(|s| s.rsplit('/').next() == Some("sh"));
         if cmd.trim() == ":" && shell_is_sh {
             return Ok(Ended::Code(0));
         }
+        self.flush();
         let env = self.build_env()?;
         let (mut c, prog) = self.shell_command(cmd)?;
         c.env_clear().envs(env);
@@ -1072,6 +1083,8 @@ impl Make {
 }
 
 enum RecipeError {
+    /// `-q` found a recipe that would run: the run ends with status 1, silently.
+    Question,
     /// A command failed; carries the printed error line (printed by the caller).
     Failed(String),
     Fatal(Fatal),
@@ -1080,6 +1093,7 @@ enum RecipeError {
 impl RecipeError {
     fn into_fatal(self) -> Fatal {
         match self {
+            RecipeError::Question => Fatal(String::new()),
             RecipeError::Failed(m) => Fatal(m),
             RecipeError::Fatal(f) => f,
         }

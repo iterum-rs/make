@@ -1,0 +1,2 @@
+description = "5.7.4 -w prints nothing when the run produces no output"
+args = ["-w"]

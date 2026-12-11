@@ -1,0 +1,2 @@
+description = "5.? long options may be abbreviated when unambiguous"
+args = ["--sil", "--k", "foo"]

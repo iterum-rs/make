@@ -1,0 +1,2 @@
+description = "5.7.4 notices of nested sub-makes"
+args = ["-w"]

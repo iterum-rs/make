@@ -372,7 +372,7 @@ impl Make {
             return Ok(());
         }
         if let Some(colon) = find_top(line, b':') {
-            return self.add_rule(ctx, line, &joined, colon);
+            return self.add_rule(ctx, line, &joined, logical, colon);
         }
         // No separator: fine if the line expands to nothing (`$(info ...)`, `$(eval ...)`).
         ctx.rule = None;
@@ -530,7 +530,7 @@ impl Make {
                         let mut found = None;
                         let mut candidates = vec![f.clone()];
                         if !f.starts_with('/') {
-                            candidates.extend(self.opts.include_dirs.iter().map(|d| format!("{d}/{f}")));
+                            candidates.extend(self.include_dirs_list().iter().map(|d| format!("{d}/{f}")));
                         }
                         for c in candidates {
                             if std::path::Path::new(&c).is_file() {
@@ -743,7 +743,7 @@ impl Make {
         None
     }
 
-    fn add_rule(&mut self, ctx: &mut Ctx, line: &str, joined: &str, colon: usize) -> R<()> {
+    fn add_rule(&mut self, ctx: &mut Ctx, line: &str, joined: &str, raw: &str, colon: usize) -> R<()> {
         let lhs = &line[..colon];
         let mut after = &line[colon + 1..];
         let double = after.starts_with(':');
@@ -787,6 +787,22 @@ impl Make {
         let inline: Option<String> = semi.map(|p| {
             // The recipe text keeps its comments: take it from the line before comment stripping.
             let offset = line.len() - after.len() + p + 1;
+            // Backslash-newlines of the recipe are kept (they show under `-n`), the tab of a continued line goes.
+            if raw.contains("\\\n") {
+                if let Some(want) = joined.get(..offset) {
+                    let hit = raw.match_indices(';').find(|(i, _)| join_continuations(&raw[..=*i]) == want);
+                    if let Some((i, _)) = hit {
+                        let mut text = String::new();
+                        for (k, part) in raw[i + 1..].trim_start().split('\n').enumerate() {
+                            if k > 0 {
+                                text.push('\n');
+                            }
+                            text.push_str(if k > 0 { part.strip_prefix(self.recipe_prefix).unwrap_or(part) } else { part });
+                        }
+                        return text;
+                    }
+                }
+            }
             joined.get(offset..).unwrap_or("").trim_start().to_string()
         });
         let targets_s = self.expand(lhs)?;

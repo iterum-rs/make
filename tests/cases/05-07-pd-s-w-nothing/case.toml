@@ -1,0 +1,2 @@
+description = "5.7.4 -s -w with nothing to say prints no notice"
+args = ["-s", "-w", "deep"]

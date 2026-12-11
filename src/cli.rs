@@ -217,6 +217,62 @@ fn parse_shuffle(value: Option<&str>, argv0: &str, label: &str) -> Result<Option
     }
 }
 
+const LONG_OPTIONS: &[&str] = &[
+    "always-make", "assume-new", "assume-old", "check-symlink-times", "debug", "directory", "dry-run",
+    "environment-overrides", "eval", "file", "help", "ignore-errors", "include-dir", "jobs", "jobserver-auth",
+    "jobserver-fds", "jobserver-style", "just-print", "keep-going", "load-average", "makefile", "max-load",
+    "new-file", "no-builtin-rules", "no-builtin-variables", "no-keep-going", "no-print-directory", "no-silent",
+    "old-file", "output-sync", "print-data-base", "print-directory", "question", "quiet", "recon", "shuffle",
+    "silent", "stop", "touch", "trace", "version", "warn-undefined-variables", "what-if",
+];
+
+/// getopt-style long option lookup: an exact name, or a unique prefix. Unknown names are returned as they are.
+fn resolve_long(name: &str, argv0: &str) -> Result<String, CliError> {
+    if name.is_empty() || LONG_OPTIONS.contains(&name) {
+        return Ok(name.to_string());
+    }
+    let hits: Vec<&&str> = LONG_OPTIONS.iter().filter(|o| o.starts_with(name)).collect();
+    match hits.as_slice() {
+        [] => Ok(name.to_string()),
+        [one] => Ok((**one).to_string()),
+        many => {
+            let list: Vec<String> = many.iter().map(|o| format!("'--{o}'")).collect();
+            Err(CliError::Usage(format!("{argv0}: option '--{name}' is ambiguous; possibilities: {}", list.join(" "))))
+        }
+    }
+}
+
+/// A load average given as a separate argument: digits with at most one decimal point.
+fn is_load_number(v: &str) -> bool {
+    !v.is_empty() && v.chars().any(|c| c.is_ascii_digit()) && v.chars().all(|c| c.is_ascii_digit() || c == '.')
+}
+
+fn is_positive(v: &str) -> bool {
+    v.chars().all(|c| c.is_ascii_digit()) && v.parse::<u64>().is_ok_and(|n| n > 0)
+}
+
+fn jobs_error(argv0: &str) -> CliError {
+    CliError::Usage(format!("{argv0}: the '-j' option requires a positive integer argument"))
+}
+
+fn check_output_sync(v: &str, label: &str) -> Result<(), CliError> {
+    if matches!(v, "none" | "line" | "target" | "recurse") {
+        Ok(())
+    } else {
+        Err(CliError::Plain(format!("{label}: *** unknown output-sync type '{v}'.  Stop.")))
+    }
+}
+
+/// `--debug=FLAGS`: only the first letter of each flag counts.
+fn check_debug(v: &str, label: &str) -> Result<(), CliError> {
+    for tok in v.split([',', ' ']).filter(|t| !t.is_empty()) {
+        if !tok.chars().next().is_some_and(|c| "abijmnpvwABIJMNPVW".contains(c)) {
+            return Err(CliError::Plain(format!("{label}: *** unknown debug level specification '{tok}'.  Stop.")));
+        }
+    }
+    Ok(())
+}
+
 /// Whether an argument is a variable assignment (`NAME=value`, `NAME:=value`, ...).
 pub fn is_assignment(arg: &str) -> bool {
     crate::reader::split_assignment(arg).is_some()
@@ -252,6 +308,8 @@ pub fn parse_onto(base: Options, argv: &[String], label: &str) -> Result<Options
                 Some((n, v)) => (n, Some(v.to_string())),
                 None => (long, None),
             };
+            let name = resolve_long(name, &argv0)?;
+            let name = name.as_str();
             let mut need = |o: &mut Vec<String>| -> Result<(), CliError> {
                 let v = match value.clone() {
                     Some(v) => v,
@@ -312,11 +370,44 @@ pub fn parse_onto(base: Options, argv: &[String], label: &str) -> Result<Options
                 "version" => o.version = true,
                 "help" => o.help = true,
                 // TODO(milestone 2+): parallelism is accepted and ignored (serial execution is a valid schedule).
-                "jobs" => {}
+                "jobs" => {
+                    match &value {
+                        Some(v) if !is_positive(v) => return Err(jobs_error(&argv0)),
+                        Some(_) => {}
+                        None => {
+                            if i < argv.len() && !argv[i].is_empty() && argv[i].chars().all(|d| d.is_ascii_digit()) {
+                                if !is_positive(&argv[i]) {
+                                    return Err(jobs_error(&argv0));
+                                }
+                                i += 1;
+                            }
+                        }
+                    }
+                }
                 // Accepted without effect for now (output is not interleaved by a serial build).
-                "output-sync" | "trace" | "debug" => {}
+                "output-sync" => {
+                    if let Some(v) = &value {
+                        check_output_sync(v, label)?;
+                    }
+                }
+                "debug" => {
+                    if let Some(v) = &value {
+                        check_debug(v, label)?;
+                    }
+                }
+                "trace" => {}
                 "check-symlink-times" => o.check_symlinks = true,
-                "print-data-base" | "load-average" | "max-load" | "jobserver-style" => {
+                "load-average" | "max-load" => {
+                    if value.is_none() && i < argv.len() && is_load_number(&argv[i]) {
+                        i += 1;
+                    }
+                }
+                "jobserver-style" => {
+                    if value.is_none() {
+                        i += 1;
+                    }
+                }
+                "print-data-base" => {
                     return Err(CliError::Plain(messages::unsupported_option(label, &format!("--{name}"))));
                 }
                 _ => return Err(CliError::Usage(messages::unrecognized_option(&argv0, a))),
@@ -380,15 +471,35 @@ pub fn parse_onto(base: Options, argv: &[String], label: &str) -> Result<Options
                 'h' => o.help = true,
                 'b' | 'm' => {}
                 // `-j [N]` and `-l [N]` take an optional argument; parallelism is ignored for now (TODO).
-                'j' | 'l' => {
-                    if k >= chars.len() && i < argv.len() && argv[i].chars().all(|d| d.is_ascii_digit()) && !argv[i].is_empty() {
+                'j' => {
+                    let rest: String = chars[k..].iter().collect();
+                    if !rest.is_empty() {
+                        if !is_positive(&rest) {
+                            return Err(jobs_error(&argv0));
+                        }
+                    } else if i < argv.len() && !argv[i].is_empty() && argv[i].chars().all(|d| d.is_ascii_digit()) {
+                        if !is_positive(&argv[i]) {
+                            return Err(jobs_error(&argv0));
+                        }
+                        i += 1;
+                    }
+                    break;
+                }
+                'l' => {
+                    if k >= chars.len() && i < argv.len() && is_load_number(&argv[i]) {
                         i += 1;
                     }
                     break;
                 }
                 // `-O[TYPE]` takes its argument attached; `-d` debug output is not produced yet.
                 'd' => o.debug = true,
-                'O' => break,
+                'O' => {
+                    let rest: String = chars[k..].iter().collect();
+                    if !rest.is_empty() {
+                        check_output_sync(&rest, label)?;
+                    }
+                    break;
+                }
                 'q' => o.question = true,
                 'p' => {
                     return Err(CliError::Plain(messages::unsupported_option(label, &format!("-{c}"))));

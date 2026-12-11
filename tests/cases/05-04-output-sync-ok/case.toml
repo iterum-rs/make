@@ -1,0 +1,2 @@
+description = "5.? output-sync types"
+args = ["-Orecurse", "--output-sync=line", "-O", "foo"]

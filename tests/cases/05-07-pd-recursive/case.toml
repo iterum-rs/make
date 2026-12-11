@@ -1,0 +1,2 @@
+description = "5.7.4 notices of sub-makes under -s -w and -C"
+args = ["other", "-s", "-w"]

@@ -1,0 +1,2 @@
+description = "9.? keep going, ignore errors and question mode (7)"
+args = ["-k", "nodep", "good"]
