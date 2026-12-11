@@ -1,0 +1,3 @@
+description = "4.1 Leading ./ is removed from target and prerequisite names"
+args = ["x", "./y", "p"]
+compare_tree = true

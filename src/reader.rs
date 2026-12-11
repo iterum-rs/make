@@ -110,6 +110,19 @@ pub fn join_continuations(s: &str) -> String {
 }
 
 /// Remove a trailing comment; `\#` is a literal `#`.
+/// Remove leading `./` (and the slashes after it) from a target or prerequisite name.
+pub fn norm_name(name: &str) -> String {
+    let mut n = name;
+    while let Some(rest) = n.strip_prefix("./") {
+        let t = rest.trim_start_matches('/');
+        if t.is_empty() {
+            break;
+        }
+        n = t;
+    }
+    n.to_string()
+}
+
 pub fn strip_comment(s: &str) -> String {
     if !s.contains('#') {
         return s.to_string();
@@ -630,11 +643,11 @@ impl Make {
             if let Some((lhs_v, op, rhs_v)) = split_assignment(body) {
                 let targets_s = self.expand(lhs)?;
                 let tv = TVar { name: lhs_v.trim().to_string(), op, rhs: rhs_v.trim_start().to_string(), overriding };
-                for t in words(&targets_s) {
+                for t in words(&targets_s).into_iter().map(norm_name) {
                     if t.contains('%') {
-                        self.rules.pattern_vars.push((t.to_string(), tv.clone()));
+                        self.rules.pattern_vars.push((t, tv.clone()));
                     } else {
-                        self.rules.entry(t).vars.push(tv.clone());
+                        self.rules.entry(&t).vars.push(tv.clone());
                     }
                 }
                 ctx.rule = None;
@@ -648,17 +661,17 @@ impl Make {
             joined.get(offset..).unwrap_or("").trim_start().to_string()
         });
         let targets_s = self.expand(lhs)?;
-        let targets: Vec<String> = words(&targets_s).into_iter().map(String::from).collect();
+        let targets: Vec<String> = words(&targets_s).into_iter().map(norm_name).collect();
         let (static_pat, prereq_s) = match static_split {
-            Some(c2) => (Some(self.expand(&prereq_raw[..c2])?.trim().to_string()), self.expand(&prereq_raw[c2 + 1..])?),
+            Some(c2) => (Some(norm_name(self.expand(&prereq_raw[..c2])?.trim())), self.expand(&prereq_raw[c2 + 1..])?),
             None => (None, self.expand(prereq_raw)?),
         };
         let (normal_s, order_s) = match prereq_s.split_once('|') {
             Some((a, b)) => (a.to_string(), b.to_string()),
             None => (prereq_s.clone(), String::new()),
         };
-        let normal: Vec<String> = words(&normal_s).into_iter().map(String::from).collect();
-        let order: Vec<String> = words(&order_s).into_iter().map(String::from).collect();
+        let normal: Vec<String> = words(&normal_s).into_iter().map(norm_name).collect();
+        let order: Vec<String> = words(&order_s).into_iter().map(norm_name).collect();
         if targets.is_empty() {
             ctx.rule = None;
             return Ok(());

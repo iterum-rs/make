@@ -273,7 +273,7 @@ impl Make {
             return Ok(2);
         }
         let goals: Vec<String> = if !self.opts.goals.is_empty() {
-            self.opts.goals.clone()
+            self.opts.goals.iter().map(|g| crate::reader::norm_name(g)).collect()
         } else {
             let default = self.vars.get(".DEFAULT_GOAL").map(|v| v.value.clone()).unwrap_or_default();
             if default.is_empty() {
