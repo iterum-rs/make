@@ -1,0 +1,686 @@
+//! Phase 1: logical lines, comments, recipe prefix, directives, conditionals, assignments, rules.
+
+use crate::expand::{find_close, words};
+use crate::messages::{self, R};
+use crate::rules::RecipeLine;
+use crate::state::{Loc, Make};
+use crate::vars::{Flavor, Origin};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum AssignOp {
+    Recursive,
+    Simple,
+    /// `:::=`: expanded once, `$` re-escaped, recursive flavor.
+    Escaped,
+    Conditional,
+    Append,
+    Shell,
+}
+
+/// Split `lhs OP rhs` at the first assignment operator, skipping variable references.
+/// Returns `None` when the first separator is a plain `:` (a rule) or there is none.
+pub fn split_assignment(line: &str) -> Option<(&str, AssignOp, &str)> {
+    let b = line.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'$' => match b.get(i + 1) {
+                Some(&o @ (b'(' | b'{')) => {
+                    let close = if o == b'(' { b')' } else { b'}' };
+                    i = find_close(line, i + 2, o, close)? + 1;
+                }
+                _ => i += 2,
+            },
+            b':' => {
+                let mut j = i;
+                while j < b.len() && b[j] == b':' {
+                    j += 1;
+                }
+                let n = j - i;
+                if j < b.len() && b[j] == b'=' && n <= 3 {
+                    let op = match n {
+                        1 | 2 => AssignOp::Simple,
+                        _ => AssignOp::Escaped,
+                    };
+                    return Some((&line[..i], op, &line[j + 1..]));
+                }
+                return None;
+            }
+            b'=' => {
+                let (end, op) = match i.checked_sub(1).map(|k| b[k]) {
+                    Some(b'?') => (i - 1, AssignOp::Conditional),
+                    Some(b'+') => (i - 1, AssignOp::Append),
+                    Some(b'!') => (i - 1, AssignOp::Shell),
+                    _ => (i, AssignOp::Recursive),
+                };
+                return Some((&line[..end], op, &line[i + 1..]));
+            }
+            _ => i += 1,
+        }
+    }
+    None
+}
+
+/// Position of the first top-level occurrence of `target`, skipping variable references.
+fn find_top(line: &str, target: u8) -> Option<usize> {
+    let b = line.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'$' => match b.get(i + 1) {
+                Some(&o @ (b'(' | b'{')) => {
+                    let close = if o == b'(' { b')' } else { b'}' };
+                    i = find_close(line, i + 2, o, close)? + 1;
+                }
+                _ => i += 2,
+            },
+            c if c == target => return Some(i),
+            _ => i += 1,
+        }
+    }
+    None
+}
+
+fn odd_trailing_backslashes(s: &str) -> bool {
+    s.bytes().rev().take_while(|&c| c == b'\\').count() % 2 == 1
+}
+
+/// Non-recipe continuation: backslash-newline plus surrounding blanks become one space.
+pub fn join_continuations(s: &str) -> String {
+    if !s.contains("\\\n") {
+        return s.to_string();
+    }
+    let mut out = String::new();
+    let mut rest = s;
+    while let Some(p) = rest.find("\\\n") {
+        // Only a backslash that is not itself escaped continues the line.
+        let before = &rest[..p];
+        let escaped = before.bytes().rev().take_while(|&c| c == b'\\').count() % 2 == 1;
+        if escaped {
+            out.push_str(&rest[..p + 2]);
+            rest = &rest[p + 2..];
+            continue;
+        }
+        out.push_str(before.trim_end_matches([' ', '\t']));
+        out.push(' ');
+        rest = rest[p + 2..].trim_start_matches([' ', '\t']);
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Remove a trailing comment; `\#` is a literal `#`.
+pub fn strip_comment(s: &str) -> String {
+    if !s.contains('#') {
+        return s.to_string();
+    }
+    let mut out = String::new();
+    let b = s.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'\\' && b.get(i + 1) == Some(&b'#') {
+            out.push('#');
+            i += 2;
+        } else if b[i] == b'#' {
+            break;
+        } else {
+            let ch = s[i..].chars().next().unwrap_or(' ');
+            out.push(ch);
+            i += ch.len_utf8();
+        }
+    }
+    out
+}
+
+struct Cond {
+    parent_active: bool,
+    active: bool,
+    taken: bool,
+    seen_else: bool,
+}
+
+struct RuleCtx {
+    targets: Vec<String>,
+    id: usize,
+}
+
+#[derive(Default)]
+struct Ctx {
+    conds: Vec<Cond>,
+    rule: Option<RuleCtx>,
+}
+
+struct Src<'a> {
+    lines: Vec<&'a str>,
+    pos: usize,
+}
+
+fn first_word(s: &str) -> (&str, &str) {
+    let s = s.trim_start();
+    match s.find(|c: char| c.is_whitespace()) {
+        Some(p) => (&s[..p], s[p..].trim_start()),
+        None => (s, ""),
+    }
+}
+
+impl Make {
+    /// Read a makefile from disk (appends to `MAKEFILE_LIST`).
+    pub fn read_makefile(&mut self, path: &str) -> std::io::Result<R<()>> {
+        let bytes = std::fs::read(path)?;
+        let text = String::from_utf8_lossy(&bytes).into_owned();
+        let list = self.vars.get("MAKEFILE_LIST").map(|v| v.value.clone()).unwrap_or_default();
+        let list = if list.is_empty() { path.to_string() } else { format!("{list} {path}") };
+        self.vars.set("MAKEFILE_LIST", list, Flavor::Simple, Origin::File);
+        Ok(self.read_text(path, &text, 1))
+    }
+
+    /// `$(eval)`: parse a string as makefile content at the current location.
+    pub fn eval_string(&mut self, text: &str) -> R<()> {
+        let saved = self.loc.clone();
+        let (file, line) = saved.as_ref().map_or(("<eval>".to_string(), 1), |l| (l.file.clone(), l.line));
+        let r = self.read_text(&file, text, line);
+        self.loc = saved;
+        r
+    }
+
+    pub fn read_text(&mut self, file: &str, text: &str, first_line: usize) -> R<()> {
+        let mut lines: Vec<&str> = text.split('\n').collect();
+        if lines.last() == Some(&"") {
+            lines.pop();
+        }
+        let total = lines.len();
+        let mut src = Src { lines, pos: 0 };
+        let mut ctx = Ctx::default();
+        while src.pos < total {
+            let start = src.pos;
+            let mut logical = src.lines[src.pos].trim_end_matches('\r').to_string();
+            src.pos += 1;
+            while odd_trailing_backslashes(&logical) && src.pos < total {
+                logical.push('\n');
+                logical.push_str(src.lines[src.pos].trim_end_matches('\r'));
+                src.pos += 1;
+            }
+            self.loc = Some(Loc { file: file.to_string(), line: first_line + start });
+            self.process_line(&mut ctx, &logical, &mut src, file, first_line)?;
+        }
+        if !ctx.conds.is_empty() {
+            self.loc = Some(Loc { file: file.to_string(), line: first_line + total });
+            return self.fail(messages::missing_endif);
+        }
+        Ok(())
+    }
+
+    fn process_line(&mut self, ctx: &mut Ctx, logical: &str, src: &mut Src, file: &str, first_line: usize) -> R<()> {
+        let active = ctx.conds.last().is_none_or(|c| c.active);
+        let prefixed = logical.starts_with(self.recipe_prefix);
+        if prefixed && ctx.rule.is_some() {
+            if active {
+                let mut text = String::new();
+                for (k, part) in logical.split('\n').enumerate() {
+                    if k > 0 {
+                        text.push('\n');
+                    }
+                    text.push_str(part.strip_prefix(self.recipe_prefix).unwrap_or(part));
+                }
+                let loc = self.loc.clone().unwrap_or(Loc { file: file.to_string(), line: first_line });
+                self.add_recipe_line(ctx, loc, Some(text));
+            }
+            return Ok(());
+        }
+        let joined = join_continuations(logical);
+        let stripped = strip_comment(&joined);
+        let line = stripped.trim_start();
+        if line.trim().is_empty() {
+            return Ok(());
+        }
+        let (kw, rest) = first_word(line);
+        // The keyword may be glued to a parenthesis: `ifeq(a,b)`.
+        let (kw, rest) = match kw.find('(') {
+            Some(p) if matches!(&kw[..p], "ifeq" | "ifneq") => (&line[..p], line[p..].trim_start()),
+            _ => (kw, rest),
+        };
+        match kw {
+            "ifeq" | "ifneq" | "ifdef" | "ifndef" => {
+                if !active {
+                    ctx.conds.push(Cond { parent_active: false, active: false, taken: true, seen_else: false });
+                } else {
+                    let c = self.eval_cond(kw, rest)?;
+                    ctx.conds.push(Cond { parent_active: true, active: c, taken: c, seen_else: false });
+                }
+                return Ok(());
+            }
+            "else" => {
+                let Some(top) = ctx.conds.last() else {
+                    return self.fail(|l, lab| messages::extraneous(l, lab, "else"));
+                };
+                if top.seen_else {
+                    return self.fail(messages::only_one_else);
+                }
+                let (parent, taken) = (top.parent_active, top.taken);
+                let (new_active, new_taken, seen) = if !parent || taken {
+                    (false, true, rest.is_empty())
+                } else if rest.is_empty() {
+                    (true, true, true)
+                } else {
+                    let (k2, r2) = first_word(rest);
+                    if !matches!(k2, "ifeq" | "ifneq" | "ifdef" | "ifndef") {
+                        return self.fail(messages::invalid_conditional);
+                    }
+                    let c = self.eval_cond(k2, r2)?;
+                    (c, c, false)
+                };
+                let top = ctx.conds.last_mut().expect("checked above");
+                top.active = new_active;
+                top.taken = top.taken || new_taken;
+                top.seen_else = seen;
+                return Ok(());
+            }
+            "endif" => {
+                if ctx.conds.pop().is_none() {
+                    return self.fail(|l, lab| messages::extraneous(l, lab, "endif"));
+                }
+                return Ok(());
+            }
+            _ => {}
+        }
+        if !active {
+            return Ok(());
+        }
+        if self.directive(kw, rest, src, false, None)? {
+            ctx.rule = None;
+            return Ok(());
+        }
+        if let Some((lhs, op, rhs)) = split_assignment(line) {
+            self.assign(lhs, op, rhs, Origin::File)?;
+            ctx.rule = None;
+            return Ok(());
+        }
+        if let Some(colon) = find_top(line, b':') {
+            return self.add_rule(ctx, line, &joined, colon);
+        }
+        // No separator: fine if the line expands to nothing (`$(info ...)`, `$(eval ...)`).
+        ctx.rule = None;
+        if prefixed {
+            return self.fail(messages::recipe_before_target);
+        }
+        let expanded = self.expand(line)?;
+        if expanded.trim().is_empty() {
+            return Ok(());
+        }
+        self.fail(messages::missing_separator)
+    }
+
+    /// Handle `define`, `undefine`, `override`, `export`, `unexport`, `private`, `include`, `vpath`.
+    /// Returns whether the line was a directive.
+    fn directive(
+        &mut self,
+        kw: &str,
+        rest: &str,
+        src: &mut Src,
+        overriding: bool,
+        export: Option<bool>,
+    ) -> R<bool> {
+        let origin = if overriding { Origin::Override } else { Origin::File };
+        match kw {
+            "define" => {
+                let (lhs, op) = match split_assignment(rest) {
+                    Some((l, op, _)) => (l, op),
+                    None => (rest, AssignOp::Recursive),
+                };
+                let mut body: Vec<&str> = Vec::new();
+                let mut depth = 1;
+                let mut closed = false;
+                while src.pos < src.lines.len() {
+                    let l = src.lines[src.pos].trim_end_matches('\r');
+                    src.pos += 1;
+                    let nc = strip_comment(l);
+                    let (w, _) = first_word(&nc);
+                    if w == "define" {
+                        depth += 1;
+                    } else if w == "endef" {
+                        depth -= 1;
+                        if depth == 0 {
+                            closed = true;
+                            break;
+                        }
+                    }
+                    body.push(l);
+                }
+                if !closed {
+                    return self.fail(messages::missing_endef);
+                }
+                let name = self.assign_value(lhs, op, &body.join("\n"), origin)?;
+                if let Some(e) = export {
+                    self.vars.set_export(&name, e);
+                }
+                Ok(true)
+            }
+            "undefine" => {
+                let n = self.expand(rest)?;
+                for name in words(&n) {
+                    if self.vars.may_set(name, origin) {
+                        self.vars.remove(name);
+                    }
+                }
+                Ok(true)
+            }
+            "override" | "private" => {
+                let (k2, r2) = first_word(rest);
+                if k2 == "define" || k2 == "export" || k2 == "unexport" {
+                    return self.directive(k2, r2, src, overriding || kw == "override", export);
+                }
+                match split_assignment(rest) {
+                    // TODO(target-specific variables): `private` has no effect without scopes.
+                    Some((l, op, r)) => {
+                        let name = self.assign(l, op, r, if kw == "override" || overriding { Origin::Override } else { Origin::File })?;
+                        if let Some(e) = export {
+                            self.vars.set_export(&name, e);
+                        }
+                        Ok(true)
+                    }
+                    None => self.fail(messages::missing_separator),
+                }
+            }
+            "export" | "unexport" => {
+                let on = kw == "export";
+                if rest.is_empty() {
+                    self.vars.export_all = on;
+                    return Ok(true);
+                }
+                let (k2, r2) = first_word(rest);
+                if k2 == "define" || k2 == "override" {
+                    return self.directive(k2, r2, src, overriding, Some(on));
+                }
+                if on {
+                    if let Some((l, op, r)) = split_assignment(rest) {
+                        let name = self.assign(l, op, r, origin)?;
+                        self.vars.set_export(&name, true);
+                        return Ok(true);
+                    }
+                }
+                let names = self.expand(rest)?;
+                for n in words(&names) {
+                    self.vars.set_export(n, on);
+                }
+                Ok(true)
+            }
+            "include" | "-include" | "sinclude" => {
+                // TODO(milestone 2): include directive and remaking of makefiles.
+                self.fail(|l, lab| messages::not_implemented(l, lab, "the 'include' directive"))
+            }
+            "vpath" => {
+                // TODO(milestone 2): vpath / VPATH search.
+                self.fail(|l, lab| messages::not_implemented(l, lab, "the 'vpath' directive"))
+            }
+            _ => Ok(false),
+        }
+    }
+
+    fn eval_cond(&mut self, kw: &str, rest: &str) -> R<bool> {
+        match kw {
+            "ifdef" | "ifndef" => {
+                let name = self.expand(rest)?;
+                let defined = self.vars.get(name.trim()).is_some_and(|v| !v.value.is_empty());
+                Ok(defined == (kw == "ifdef"))
+            }
+            _ => {
+                let Some((a, b)) = split_eq_args(rest) else {
+                    return self.fail(messages::invalid_conditional);
+                };
+                let (a, b) = (self.expand(&a)?, self.expand(&b)?);
+                Ok((a == b) == (kw == "ifeq"))
+            }
+        }
+    }
+
+    /// Perform an assignment; returns the (expanded) variable name.
+    pub fn assign(&mut self, lhs: &str, op: AssignOp, rhs: &str, origin: Origin) -> R<String> {
+        self.assign_value(lhs, op, rhs.trim_start(), origin)
+    }
+
+    /// Like `assign`, but the value is used as is (a `define` body keeps its leading blanks).
+    pub fn assign_value(&mut self, lhs: &str, op: AssignOp, rhs: &str, origin: Origin) -> R<String> {
+        let name = self.expand(lhs)?.trim().to_string();
+        if name.is_empty() {
+            return self.fail(messages::empty_variable_name);
+        }
+        match op {
+            AssignOp::Recursive => {
+                self.vars.set(&name, rhs.to_string(), Flavor::Recursive, origin);
+            }
+            AssignOp::Simple => {
+                let v = self.expand(rhs)?;
+                self.vars.set(&name, v, Flavor::Simple, origin);
+            }
+            AssignOp::Escaped => {
+                let v = self.expand(rhs)?.replace('$', "$$");
+                self.vars.set(&name, v, Flavor::Recursive, origin);
+            }
+            AssignOp::Conditional => {
+                if self.vars.get(&name).is_none() {
+                    self.vars.set(&name, rhs.to_string(), Flavor::Recursive, origin);
+                }
+            }
+            AssignOp::Shell => {
+                let cmd = self.expand(rhs)?;
+                let v = self.run_shell(&cmd)?;
+                self.vars.set(&name, v, Flavor::Recursive, origin);
+            }
+            AssignOp::Append => match self.vars.get(&name).cloned() {
+                None => {
+                    self.vars.set(&name, rhs.to_string(), Flavor::Recursive, origin);
+                }
+                Some(old) => {
+                    if self.vars.may_set(&name, origin) {
+                        let add = if old.flavor == Flavor::Simple { self.expand(rhs)? } else { rhs.to_string() };
+                        let value = if old.value.is_empty() { add } else { format!("{} {}", old.value, add) };
+                        self.vars.set(&name, value, old.flavor, origin);
+                    }
+                }
+            },
+        }
+        if name == ".RECIPEPREFIX" {
+            self.recipe_prefix = self.vars.get(&name).and_then(|v| v.value.chars().next()).unwrap_or('\t');
+        }
+        Ok(name)
+    }
+
+    fn add_recipe_line(&mut self, ctx: &mut Ctx, loc: Loc, text: Option<String>) {
+        let Some(rule) = ctx.rule.as_ref() else { return };
+        let (id, targets) = (rule.id, rule.targets.clone());
+        for t in targets {
+            let tg = self.rules.entry(&t);
+            if tg.recipe_rule != id {
+                if tg.has_recipe && tg.recipe_rule != 0 {
+                    let old = tg.recipe_loc.clone();
+                    let msg = messages::overriding_recipe(&loc, &t);
+                    tg.recipe.clear();
+                    self.err(&msg);
+                    if let Some(old) = old {
+                        self.err(&messages::ignoring_old_recipe(&old, &t));
+                    }
+                }
+                let tg = self.rules.entry(&t);
+                tg.recipe_rule = id;
+                tg.recipe_loc = Some(loc.clone());
+                tg.has_recipe = true;
+            }
+            if let Some(text) = &text {
+                self.rules.entry(&t).recipe.push(RecipeLine { loc: loc.clone(), text: text.clone() });
+            }
+        }
+    }
+
+    fn add_rule(&mut self, ctx: &mut Ctx, line: &str, joined: &str, colon: usize) -> R<()> {
+        let lhs = &line[..colon];
+        let after = &line[colon + 1..];
+        if after.starts_with(':') {
+            // TODO(milestone 2): double-colon rules.
+            return self.fail(|l, lab| messages::not_implemented(l, lab, "double-colon rules"));
+        }
+        if lhs.trim_end().ends_with('&') {
+            // TODO(milestone 2): grouped targets.
+            return self.fail(|l, lab| messages::not_implemented(l, lab, "grouped targets"));
+        }
+        let semi = find_top(after, b';');
+        let prereq_raw = semi.map_or(after, |p| &after[..p]);
+        if split_assignment(prereq_raw).is_some() {
+            // TODO(milestone 2): target-specific variables.
+            return self.fail(|l, lab| messages::not_implemented(l, lab, "target-specific variables"));
+        }
+        if find_top(prereq_raw, b':').is_some() {
+            // TODO(milestone 2): static pattern rules.
+            return self.fail(|l, lab| messages::not_implemented(l, lab, "static pattern rules"));
+        }
+        let inline: Option<String> = semi.map(|p| {
+            // The recipe text keeps its comments: take it from the line before comment stripping.
+            let offset = line.len() - after.len() + p + 1;
+            joined.get(offset..).unwrap_or("").trim_start().to_string()
+        });
+        let targets_s = self.expand(lhs)?;
+        let targets: Vec<String> = words(&targets_s).into_iter().map(String::from).collect();
+        let prereq_s = self.expand(prereq_raw)?;
+        let (normal_s, order_s) = match prereq_s.split_once('|') {
+            Some((a, b)) => (a.to_string(), b.to_string()),
+            None => (prereq_s.clone(), String::new()),
+        };
+        let normal: Vec<String> = words(&normal_s).into_iter().map(String::from).collect();
+        let order: Vec<String> = words(&order_s).into_iter().map(String::from).collect();
+        if targets.is_empty() {
+            ctx.rule = None;
+            return Ok(());
+        }
+        if targets.iter().chain(&normal).any(|t| t.contains('%')) {
+            // TODO(milestone 2): pattern and implicit rules.
+            return self.fail(|l, lab| messages::not_implemented(l, lab, "pattern rules"));
+        }
+        self.rules.next_rule_id += 1;
+        let id = self.rules.next_rule_id;
+        let mut real = Vec::new();
+        for t in &targets {
+            match t.as_str() {
+                ".PHONY" => self.rules.phony.extend(normal.iter().cloned()),
+                ".SILENT" => {
+                    if normal.is_empty() {
+                        self.rules.silent_all = true;
+                    }
+                    self.rules.silent.extend(normal.iter().cloned());
+                }
+                ".IGNORE" => {
+                    if normal.is_empty() {
+                        self.rules.ignore_all = true;
+                    }
+                    self.rules.ignore.extend(normal.iter().cloned());
+                }
+                // Accepted without effect: nothing here depends on them yet.
+                ".SUFFIXES" | ".PRECIOUS" | ".INTERMEDIATE" | ".SECONDARY" | ".NOTINTERMEDIATE"
+                | ".DELETE_ON_ERROR" | ".ONESHELL" | ".POSIX" | ".NOTPARALLEL" | ".EXPORT_ALL_VARIABLES"
+                | ".LOW_RESOLUTION_TIME" => {
+                    if t == ".EXPORT_ALL_VARIABLES" {
+                        self.vars.export_all = true;
+                    }
+                }
+                _ => {
+                    let tg = self.rules.entry(t);
+                    tg.prereqs.extend(normal.iter().cloned());
+                    tg.order_only.extend(order.iter().cloned());
+                    real.push(t.clone());
+                    let default_unset = self.vars.get(".DEFAULT_GOAL").is_none_or(|v| v.value.is_empty());
+                    if default_unset && (!t.starts_with('.') || t.contains('/')) {
+                        self.vars.set(".DEFAULT_GOAL", t.clone(), Flavor::Simple, Origin::Default);
+                    }
+                }
+            }
+        }
+        ctx.rule = Some(RuleCtx { targets: real, id });
+        if let Some(text) = inline {
+            let loc = self.loc.clone().unwrap_or(Loc { file: String::new(), line: 0 });
+            let text = if text.is_empty() { None } else { Some(text) };
+            self.add_recipe_line(ctx, loc, text);
+        }
+        Ok(())
+    }
+}
+
+/// Parse the arguments of `ifeq`/`ifneq`: `(a,b)` or `"a" "b"` (quotes may be mixed).
+pub fn split_eq_args(s: &str) -> Option<(String, String)> {
+    let s = s.trim();
+    if let Some(inner) = s.strip_prefix('(') {
+        let end = find_close(inner, 0, b'(', b')')?;
+        if !inner[end + 1..].trim().is_empty() {
+            return None;
+        }
+        let inner = &inner[..end];
+        let comma = {
+            let b = inner.as_bytes();
+            let mut depth = 0;
+            let mut found = None;
+            for (k, &c) in b.iter().enumerate() {
+                match c {
+                    b'(' => depth += 1,
+                    b')' => depth -= 1,
+                    b',' if depth == 0 => {
+                        found = Some(k);
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+            found?
+        };
+        return Some((inner[..comma].trim_end().to_string(), inner[comma + 1..].trim_start().to_string()));
+    }
+    let mut rest = s;
+    let mut parts = Vec::new();
+    for _ in 0..2 {
+        rest = rest.trim_start();
+        let q = rest.chars().next()?;
+        if q != '"' && q != '\'' {
+            return None;
+        }
+        let end = rest[1..].find(q)?;
+        parts.push(rest[1..1 + end].to_string());
+        rest = &rest[end + 2..];
+    }
+    if !rest.trim().is_empty() {
+        return None;
+    }
+    let b = parts.pop()?;
+    let a = parts.pop()?;
+    Some((a, b))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn assignment_split() {
+        assert_eq!(split_assignment("a = b"), Some(("a ", AssignOp::Recursive, " b")));
+        assert_eq!(split_assignment("a:=b"), Some(("a", AssignOp::Simple, "b")));
+        assert_eq!(split_assignment("a:::=b"), Some(("a", AssignOp::Escaped, "b")));
+        assert_eq!(split_assignment("a?=b"), Some(("a", AssignOp::Conditional, "b")));
+        assert_eq!(split_assignment("a+=b"), Some(("a", AssignOp::Append, "b")));
+        assert_eq!(split_assignment("a!=b"), Some(("a", AssignOp::Shell, "b")));
+        assert_eq!(split_assignment("$(x)_$(y) := c"), Some(("$(x)_$(y) ", AssignOp::Simple, " c")));
+        assert_eq!(split_assignment("a: b = c"), None);
+        assert_eq!(split_assignment("all: x"), None);
+        assert_eq!(split_assignment("echo hi"), None);
+    }
+
+    #[test]
+    fn continuations_and_comments() {
+        assert_eq!(join_continuations("a \\\n   b"), "a b");
+        assert_eq!(join_continuations("a\\\\\nb"), "a\\\\\nb");
+        assert_eq!(strip_comment("a # c"), "a ");
+        assert_eq!(strip_comment("a \\# b"), "a # b");
+    }
+
+    #[test]
+    fn eq_args() {
+        assert_eq!(split_eq_args("(a,b)"), Some(("a".into(), "b".into())));
+        assert_eq!(split_eq_args("(a, b)"), Some(("a".into(), "b".into())));
+        assert_eq!(split_eq_args("\"a\" 'b'"), Some(("a".into(), "b".into())));
+        assert_eq!(split_eq_args("(a)"), None);
+    }
+}

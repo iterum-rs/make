@@ -1,8 +1,6 @@
-//! iterum-make: GNU make, rewritten in Rust. Nothing is implemented yet.
+//! iterum-make: GNU make, rewritten in Rust (thin entry point; see `lib.rs`).
 
-use std::process::ExitCode;
-
-fn main() -> ExitCode {
-    eprintln!("iterum-make: not implemented yet");
-    ExitCode::from(2)
+fn main() {
+    let argv: Vec<String> = std::env::args_os().map(|a| a.to_string_lossy().into_owned()).collect();
+    std::process::exit(iterum_make::run(argv));
 }
