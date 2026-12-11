@@ -18,8 +18,60 @@ const SHELL_ONLY: &[&str] = &[
     "{", "!",
 ];
 
-/// Characters that force the use of the shell (otherwise the command is run directly).
-const SHELL_META: &str = "\"'`$|&;<>(){}[]*?~#=%\\\n";
+/// Unquoted, unescaped characters that force the use of the shell (otherwise the command is run directly).
+const SHELL_META: &str = "\"`$|&;<>(){}[]*?~!^#\n";
+
+/// Splits a command into the words the shell would give a program, handling single quotes and backslash
+/// escapes itself. `None` when the shell is needed: an unquoted metacharacter, an unterminated quote, an
+/// assignment or a shell builtin as the first word.
+fn direct_words(cmd: &str) -> Option<Vec<String>> {
+    let mut out: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    let mut have = false;
+    let mut eq_unquoted = false;
+    let mut chars = cmd.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            ' ' | '\t' => {
+                if have {
+                    out.push(std::mem::take(&mut cur));
+                    have = false;
+                }
+            }
+            '\'' => {
+                have = true;
+                loop {
+                    match chars.next()? {
+                        '\'' => break,
+                        q => cur.push(q),
+                    }
+                }
+            }
+            '\\' => {
+                have = true;
+                if let Some(n) = chars.next() {
+                    cur.push(n);
+                }
+            }
+            c if SHELL_META.contains(c) => return None,
+            c => {
+                if c == '=' && out.is_empty() {
+                    eq_unquoted = true;
+                }
+                have = true;
+                cur.push(c);
+            }
+        }
+    }
+    if have {
+        out.push(cur);
+    }
+    let first = out.first()?;
+    if eq_unquoted || SHELL_ONLY.contains(&first.as_str()) {
+        return None;
+    }
+    Some(out)
+}
 
 /// `$*` of an explicit rule: the target minus a recognised suffix, else empty.
 fn explicit_stem(suffixes: &[String], target: &str) -> String {
@@ -151,14 +203,12 @@ impl Make {
     /// used in "cannot execute" messages.
     fn shell_command(&mut self, cmd: &str) -> R<(Command, String)> {
         let argv = self.shell_and_flags()?;
-        let first = cmd.split_whitespace().next().unwrap_or("");
-        let direct = argv == ["/bin/sh", "-c"] && !cmd.contains(|c| SHELL_META.contains(c)) && !SHELL_ONLY.contains(&first);
+        let direct = if argv == ["/bin/sh", "-c"] { direct_words(cmd) } else { None };
         let (mut c, prog);
-        if direct {
-            let ws = words(cmd);
-            c = Command::new(ws[0]);
+        if let Some(ws) = direct {
+            c = Command::new(&ws[0]);
             c.args(&ws[1..]);
-            prog = first.to_string();
+            prog = ws[0].clone();
         } else {
             c = Command::new(&argv[0]);
             c.args(&argv[1..]).arg(cmd);
@@ -946,4 +996,26 @@ fn io_message(e: &std::io::Error) -> String {
 
 pub fn loc_of(file: &str, line: usize) -> Loc {
     Loc { file: file.to_string(), line }
+}
+
+#[cfg(test)]
+mod direct_tests {
+    use super::direct_words;
+
+    fn dw(s: &str) -> Option<Vec<String>> {
+        direct_words(s)
+    }
+
+    #[test]
+    fn quotes_and_escapes_are_removed_without_a_shell() {
+        assert_eq!(dw(r"echo 'a\nb' c\ d a\\b"), Some(vec!["echo".into(), r"a\nb".into(), "c d".into(), r"a\b".into()]));
+        assert_eq!(dw("echo a=b %x ''"), Some(vec!["echo".into(), "a=b".into(), "%x".into(), "".into()]));
+    }
+
+    #[test]
+    fn shell_syntax_needs_the_shell() {
+        for c in ["echo a; b", "echo \"a\"", "echo 'a", "FOO=1 echo x", "cd /", "echo a > f", "echo *", "echo a#b"] {
+            assert_eq!(dw(c), None, "{c}");
+        }
+    }
 }

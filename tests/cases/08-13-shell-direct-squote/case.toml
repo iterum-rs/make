@@ -1,0 +1,2 @@
+description = "direct exec of a quoted echo keeps backslashes"
+args = []

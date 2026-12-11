@@ -1,0 +1,2 @@
+description = "metacharacters still go through the shell"
+args = []
