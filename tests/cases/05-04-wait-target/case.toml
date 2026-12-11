@@ -1,0 +1,2 @@
+description = ".WAIT as a target: warnings, never a prerequisite"
+args = ["all", ".WAIT"]

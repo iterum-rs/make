@@ -1,0 +1,2 @@
+description = ".WAIT is no prerequisite: absent from automatic variables, ordering kept"
+args = ["all", "b"]

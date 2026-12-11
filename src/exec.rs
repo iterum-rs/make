@@ -349,7 +349,8 @@ impl Make {
     fn visit_order(&self, name: &str, normal: usize, n_impl: usize, order_only: usize) -> Vec<(bool, usize)> {
         let mut v: Vec<(bool, usize)> = (n_impl..normal).chain(0..n_impl).map(|i| (false, i)).collect();
         v.extend((0..order_only).map(|i| (true, i)));
-        if let Some(mode) = self.opts.shuffle.clone() {
+        let serial = self.rules.notparallel_all || self.rules.notparallel.contains(name) || self.rules.get(name).is_some_and(|t| t.wait);
+        if let (Some(mode), false) = (self.opts.shuffle.clone(), serial) {
             shuffle_slice(&mut v, &mode, name);
         }
         v
@@ -580,7 +581,7 @@ impl Make {
         let mut status = 0;
         let mut question_hit = false;
         let mut goals: Vec<String> = goals.to_vec();
-        if let Some(mode) = self.opts.shuffle.clone() {
+        if let (Some(mode), false) = (self.opts.shuffle.clone(), self.rules.notparallel_all) {
             shuffle_slice(&mut goals, &mode, "");
         }
         for g in &goals {

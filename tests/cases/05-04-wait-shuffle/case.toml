@@ -1,0 +1,2 @@
+description = ".WAIT lists and .NOTPARALLEL are not shuffled"
+args = ["--shuffle=reverse", "all", "x", "y"]

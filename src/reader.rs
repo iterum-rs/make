@@ -186,6 +186,8 @@ struct RuleCtx {
     double: bool,
     /// Index into `Rules::groups` for a `&:` rule.
     group: Option<usize>,
+    /// Where the rule line is.
+    loc: Option<Loc>,
 }
 
 #[derive(Default)]
@@ -711,9 +713,15 @@ impl Make {
             return;
         }
         let (id, targets, group) = (rule.id, rule.targets.clone(), rule.group);
+        let rule_loc = rule.loc.clone().unwrap_or(loc.clone());
         self.rules.recipe_seen.insert(id);
         let mut regrouped: Vec<String> = Vec::new();
         for t in targets {
+            let tg = self.rules.entry(&t);
+            if t == ".WAIT" && tg.recipe_rule != id {
+                let m = format!("{}: .WAIT should not have commands", rule_loc);
+                self.err(&m);
+            }
             let tg = self.rules.entry(&t);
             if tg.recipe_rule != id {
                 if tg.has_recipe && tg.recipe_rule != 0 {
@@ -754,7 +762,7 @@ impl Make {
         self.rules.patterns.retain(|p| !(p.targets == rule.targets && p.prereqs == rule.prereqs));
         self.rules.patterns.push(rule);
         let idx = self.rules.patterns.len() - 1;
-        ctx.rule = Some(RuleCtx { targets: Vec::new(), id, pat: Some(idx), double: false, group: None });
+        ctx.rule = Some(RuleCtx { targets: Vec::new(), id, pat: Some(idx), double: false, group: None, loc: None });
         if let Some(text) = inline {
             let loc = self.loc.clone().unwrap_or(Loc { file: String::new(), line: 0 });
             if text.is_empty() {
@@ -867,7 +875,11 @@ impl Make {
                 words(t).into_iter().map(norm_name).collect()
             }
         };
-        let (normal, order) = (crate::glob::expand_words(split(&normal_s)), crate::glob::expand_words(split(&order_s)));
+        let (mut normal, mut order) = (crate::glob::expand_words(split(&normal_s)), crate::glob::expand_words(split(&order_s)));
+        // `.WAIT` only orders prerequisites: it is no target and stays out of the lists.
+        let had_wait = normal.iter().chain(order.iter()).any(|w| w == ".WAIT");
+        normal.retain(|w| w != ".WAIT");
+        order.retain(|w| w != ".WAIT");
         if targets.is_empty() {
             ctx.rule = None;
             return Ok(());
@@ -908,6 +920,12 @@ impl Make {
                     self.vars.set(".DEFAULT_GOAL", t.clone(), Flavor::Simple, Origin::File);
                 }
                 continue;
+            }
+            if t == ".WAIT" && (!normal.is_empty() || !order.is_empty()) {
+                if let Some(l) = &self.loc {
+                    let m = format!("{l}: .WAIT should not have prerequisites");
+                    self.err(&m);
+                }
             }
             // Files named by a special target count as mentioned (they take part in implicit-rule searches).
             if matches!(
@@ -955,8 +973,14 @@ impl Make {
                 }
                 // Accepted without effect: nothing here depends on them yet.
                 ".ONESHELL" => self.rules.oneshell = true,
+                ".NOTPARALLEL" => {
+                    if normal.is_empty() {
+                        self.rules.notparallel_all = true;
+                    }
+                    self.rules.notparallel.extend(normal.iter().cloned());
+                }
                 ".NOTINTERMEDIATE"
-                | ".POSIX" | ".NOTPARALLEL" | ".EXPORT_ALL_VARIABLES"
+                | ".POSIX" | ".EXPORT_ALL_VARIABLES"
                 | ".LOW_RESOLUTION_TIME" => {
                     if t == ".EXPORT_ALL_VARIABLES" {
                         self.vars.export_all = true;
@@ -968,6 +992,7 @@ impl Make {
                     }
                     let tg = self.rules.entry(t);
                     tg.single |= !double;
+                    tg.wait |= had_wait;
                     if double {
                         let group = grouped.then(|| (id, targets.clone()));
                         tg.dc.push(DcRule { prereqs: normal.clone(), order_only: order.clone(), recipe: Vec::new(), group });
@@ -995,7 +1020,7 @@ impl Make {
             let loc = self.loc.clone().unwrap_or(Loc { file: String::new(), line: 0 });
             self.rules.group_pending.push((loc, id));
         }
-        ctx.rule = Some(RuleCtx { targets: real, id, pat: None, double, group });
+        ctx.rule = Some(RuleCtx { targets: real, id, pat: None, double, group, loc: self.loc.clone() });
         if let Some(text) = inline {
             let loc = self.loc.clone().unwrap_or(Loc { file: String::new(), line: 0 });
             let text = if text.is_empty() { None } else { Some(text) };

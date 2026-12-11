@@ -32,6 +32,8 @@ pub struct Target {
     pub vars: Vec<TVar>,
     /// Index into `Rules::groups` when the recipe is shared with other targets (`&:`).
     pub group: Option<usize>,
+    /// A prerequisite list of this target holds `.WAIT`: it is never shuffled.
+    pub wait: bool,
 }
 
 /// A target-specific or pattern-specific variable assignment (name and value unexpanded).
@@ -93,6 +95,10 @@ pub struct Rules {
     pub delete_on_error: bool,
     /// `.ONESHELL` was seen: a recipe runs as one script.
     pub oneshell: bool,
+    /// `.NOTPARALLEL` without prerequisites.
+    pub notparallel_all: bool,
+    /// Targets named by `.NOTPARALLEL`: their prerequisites are not shuffled.
+    pub notparallel: HashSet<String>,
     /// Members of each `&:` group.
     pub groups: Vec<Vec<String>>,
     /// `&:` rules waiting for a recipe: where they were written and their rule id.

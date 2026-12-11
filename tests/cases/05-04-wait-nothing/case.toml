@@ -1,0 +1,2 @@
+description = ".WAIT alone in a prerequisite list"
+args = ["all"]

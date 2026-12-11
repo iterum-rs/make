@@ -1,0 +1,2 @@
+description = ".NOTPARALLEL without prerequisites disables --shuffle"
+args = ["--shuffle=reverse", "a", "b"]
