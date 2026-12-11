@@ -889,7 +889,8 @@ impl Make {
                     return Ok(o);
                 }
             }
-            if own_mtime.is_none() && (needed_by.is_some() && (named || implicit_inter) && !secondary) && !keep {
+            let top = needed_by.is_none() && self.default_goal_run && walk.stack.is_empty();
+            if own_mtime.is_none() && ((needed_by.is_some() && (named || implicit_inter)) || (top && named)) && !secondary && !keep {
                 walk.intermediates.push(name.to_string());
             }
         }

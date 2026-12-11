@@ -69,6 +69,8 @@ pub struct Make {
     pub touch_skipped: u32,
     /// The command being run has a `-` prefix: under `.POSIX` its shell does not get `-e`.
     pub dash_prefix: bool,
+    /// The goals come from the default goal, not from the command line.
+    pub default_goal_run: bool,
     /// `--trace`: why the target whose recipe is about to run is rebuilt.
     pub trace_reason: Option<String>,
     /// `-w` was given on the command line (a makefile's `--no-print-directory` cannot cancel it).
@@ -112,6 +114,7 @@ impl Make {
             old_files: HashSet::new(),
             touch_skipped: 0,
             dash_prefix: false,
+            default_goal_run: false,
             trace_reason: None,
             w_from_cli: false,
             silent_from_cli: None,

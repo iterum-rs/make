@@ -494,6 +494,7 @@ impl Make {
                     messages::no_targets(&self.label())
                 });
             }
+            self.default_goal_run = true;
             vec![default]
         };
         self.update_goals(&goals)

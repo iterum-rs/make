@@ -1,0 +1,3 @@
+description = "an .INTERMEDIATE default goal is deleted once built"
+args = []
+compare_tree = true
