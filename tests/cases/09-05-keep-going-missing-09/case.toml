@@ -1,0 +1,2 @@
+description = "9.? -k with missing prerequisites and repeated goals (9)"
+args = ["-k", "-n", "kbd.o"]

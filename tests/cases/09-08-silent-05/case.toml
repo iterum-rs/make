@@ -1,0 +1,2 @@
+description = "9.? -s, --no-silent, .SILENT and MAKEFLAGS set by makefiles (5)"
+args = ["-s", "-f", "M5"]

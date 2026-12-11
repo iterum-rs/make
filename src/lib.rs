@@ -81,6 +81,7 @@ fn cwd_string() -> String {
 fn report(mk: &Make, f: &Fatal) -> i32 {
     if f.0.is_empty() {
         // `-q` found something to remake.
+        mk.skew_final();
         return 1;
     }
     mk.flush();
@@ -222,6 +223,10 @@ impl Make {
                 o.print_directory = true;
                 o.no_print_directory = false;
             }
+            if let Some(v) = self.silent_from_cli {
+                o.silent = v;
+                o.no_silent = !v;
+            }
             self.opts = o;
             for a in new {
                 if let Some((lhs, op, rhs)) = reader::split_assignment(&a) {
@@ -276,6 +281,7 @@ impl Make {
         let mut restart = false;
         let read: Vec<String> = self.makefiles_read.clone();
         for f in read {
+            let _ = self.mt_public(&f);
             if self.remakes(&f) {
                 let o = self.remake_makefile(&f)?;
                 restart |= o.remade && !o.failed;
@@ -352,6 +358,7 @@ impl Make {
 
     fn main_flow(&mut self) -> R<i32> {
         self.w_from_cli = self.opts.print_directory;
+        self.silent_from_cli = if self.opts.silent { Some(true) } else if self.opts.no_silent { Some(false) } else { None };
         self.new_files = self.opts.what_if.iter().map(|f| reader::norm_name(f)).collect();
         self.old_files = self.opts.old_files.iter().map(|f| reader::norm_name(f)).collect();
         self.init_variables()?;

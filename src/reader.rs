@@ -208,6 +208,12 @@ fn first_word(s: &str) -> (&str, &str) {
 impl Make {
     /// Read a makefile from disk (appends to `MAKEFILE_LIST`).
     pub fn read_makefile(&mut self, path: &str) -> std::io::Result<R<()>> {
+        self.read_makefile_as(path, None)
+    }
+
+    /// Like `read_makefile`; `shown` is the name used in messages (an included file is named as written in the
+    /// `include` line even when it was found through `-I`).
+    pub fn read_makefile_as(&mut self, path: &str, shown: Option<&str>) -> std::io::Result<R<()>> {
         let (bytes, path) = if path == "-" {
             // GNU copies standard input to a temporary file and names that file in messages.
             use std::io::Read;
@@ -226,7 +232,7 @@ impl Make {
         let list = self.vars.get("MAKEFILE_LIST").map(|v| v.value.clone()).unwrap_or_default();
         let list = if list.is_empty() { path.to_string() } else { format!("{list} {path}") };
         self.vars.set("MAKEFILE_LIST", list, Flavor::Simple, Origin::File);
-        Ok(self.read_text(path, &text, 1))
+        Ok(self.read_text(shown.unwrap_or(path), &text, 1))
     }
 
     /// `$(eval)`: parse a string as makefile content at the current location.
@@ -527,10 +533,11 @@ impl Make {
                         files.push(w.to_string());
                     }
                     for f in files {
+                        let f = norm_name(&f);
                         let mut found = None;
                         let mut candidates = vec![f.clone()];
                         if !f.starts_with('/') {
-                            candidates.extend(self.include_dirs_list().iter().map(|d| format!("{d}/{f}")));
+                            candidates.extend(self.include_dirs_list().iter().map(|d| norm_name(&format!("{d}/{f}"))));
                         }
                         for c in candidates {
                             if std::path::Path::new(&c).is_file() {
@@ -540,7 +547,7 @@ impl Make {
                         }
                         match found {
                             Some(c) => {
-                                if let Ok(r) = self.read_makefile(&c) {
+                                if let Ok(r) = self.read_makefile_as(&c, Some(&f)) {
                                     r?;
                                 }
                                 self.loc = here.clone();

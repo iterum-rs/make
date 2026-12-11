@@ -145,6 +145,22 @@ fn mtime(path: &str) -> Option<SystemTime> {
     std::fs::metadata(path).and_then(|m| m.modified()).ok()
 }
 
+/// C `%.{prec}g` for a non-negative number.
+fn fmt_g(v: f64, prec: usize) -> String {
+    if v == 0.0 {
+        return "0".to_string();
+    }
+    let sci = format!("{:.*e}", prec - 1, v);
+    let (mant, exp) = sci.split_once('e').unwrap_or((&sci, "0"));
+    let exp: i32 = exp.parse().unwrap_or(0);
+    if exp < -4 || exp >= prec as i32 {
+        let mant = if mant.contains('.') { mant.trim_end_matches('0').trim_end_matches('.') } else { mant };
+        return format!("{mant}e{}{:02}", if exp < 0 { '-' } else { '+' }, exp.abs());
+    }
+    let fixed = format!("{:.*}", (prec as i32 - 1 - exp).max(0) as usize, v);
+    if fixed.contains('.') { fixed.trim_end_matches('0').trim_end_matches('.').to_string() } else { fixed }
+}
+
 /// `--shuffle` permutation: `reverse` or a seeded Fisher-Yates driven by a small generator.
 fn shuffle_slice<T>(v: &mut [T], mode: &str, salt: &str) {
     if mode == "reverse" {
@@ -170,6 +186,10 @@ fn dedup(v: &[String]) -> Vec<String> {
 
 impl Make {
     /// Modification time as the walk sees it: `-W` files are far in the future, `-o` files far in the past.
+    pub fn mt_public(&self, name: &str) -> Option<SystemTime> {
+        self.mt(name)
+    }
+
     fn mt(&self, name: &str) -> Option<SystemTime> {
         if self.new_files.contains(name) {
             return Some(SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1 << 33));
@@ -177,7 +197,26 @@ impl Make {
         if self.old_files.contains(name) {
             return Some(SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1));
         }
-        mtime(name)
+        let t = mtime(name)?;
+        if !self.skew.get() {
+            if let Ok(ahead) = t.duration_since(SystemTime::now()) {
+                if !ahead.is_zero() {
+                    self.skew.set(true);
+                    let secs = ahead.as_secs_f64();
+                    let digits = (secs.floor() as u64).to_string().len();
+                    let text = format!("Warning: File '{name}' has modification time {} s in the future", fmt_g(secs, digits));
+                    self.err(&format!("{}: {text}", self.label()));
+                }
+            }
+        }
+        Some(t)
+    }
+
+    /// The closing notice after a file with a future modification time was reported.
+    pub fn skew_final(&self) {
+        if self.skew.get() {
+            self.err(&format!("{}: warning:  Clock skew detected.  Your build may be incomplete.", self.label()));
+        }
     }
 
     /// `-q` is ignored when `-t` is given.
@@ -438,10 +477,12 @@ impl Make {
         }
         for g in &goals {
             let before = self.ran;
+            let seen = walk.done.contains_key(g);
             let o = self.update(&mut walk, g, None)?;
             if o.failed {
                 status = 2;
-                if !o.own_failure {
+                // Already reported when an earlier goal reached it; never said under -n and -q.
+                if !o.own_failure && !seen && !self.opts.dry_run && !self.opts.question {
                     self.err(&messages::not_remade(&self.label(), g));
                 }
             } else if self.ran == before {
@@ -479,6 +520,7 @@ impl Make {
                 if self.questioning() && status == 0 && self.ran > 0 {
             status = 1;
         }
+        self.skew_final();
         Ok(status)
     }
 

@@ -1,0 +1,2 @@
+all: ; @$(MAKE) -f M3 --no-silent x
+x: ; echo x

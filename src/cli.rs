@@ -334,7 +334,13 @@ pub fn parse_onto(base: Options, argv: &[String], label: &str) -> Result<Options
                 "warn-undefined-variables" => o.warn_undefined = true,
                 "shuffle" => o.shuffle = parse_shuffle(value.as_deref(), &argv0, label)?,
                 "directory" => need(&mut o.dirs)?,
-                "include-dir" => need(&mut o.include_dirs)?,
+                "include-dir" => {
+                    let before = o.include_dirs.len();
+                    need(&mut o.include_dirs)?;
+                    if let Some(d) = o.include_dirs.get_mut(before) {
+                        *d = crate::reader::norm_name(d);
+                    }
+                }
                 "question" => o.question = true,
                 "just-print" | "dry-run" | "recon" => o.dry_run = true,
                 "silent" | "quiet" => o.silent = true,
@@ -434,7 +440,7 @@ pub fn parse_onto(base: Options, argv: &[String], label: &str) -> Result<Options
                 match c {
                     'f' => o.files.push(v),
                     'C' => o.dirs.push(v),
-                    'I' => o.include_dirs.push(v),
+                    'I' => o.include_dirs.push(crate::reader::norm_name(&v)),
                     'E' => o.evals.push(v),
                     'W' => o.what_if.push(v),
                     'o' => o.old_files.push(v),

@@ -65,6 +65,10 @@ pub struct Make {
     pub touch_skipped: u32,
     /// `-w` was given on the command line (a makefile's `--no-print-directory` cannot cancel it).
     pub w_from_cli: bool,
+    /// `-s` (true) or `--no-silent` (false) given on the command line: a makefile's `MAKEFLAGS` cannot undo it.
+    pub silent_from_cli: Option<bool>,
+    /// A file with a modification time in the future was reported (only the first one is).
+    pub skew: Cell<bool>,
 }
 
 impl Make {
@@ -98,6 +102,8 @@ impl Make {
             old_files: HashSet::new(),
             touch_skipped: 0,
             w_from_cli: false,
+            silent_from_cli: None,
+            skew: Cell::new(false),
         }
     }
 
