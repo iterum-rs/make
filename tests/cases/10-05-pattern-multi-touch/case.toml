@@ -1,0 +1,3 @@
+description = "10.5.1 -t on a multi-target pattern rule"
+args = ["-t", "all"]
+compare_tree = true

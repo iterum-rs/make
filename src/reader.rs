@@ -184,6 +184,8 @@ struct RuleCtx {
     /// Index into `Rules::patterns` when the rule is a pattern rule.
     pat: Option<usize>,
     double: bool,
+    /// Index into `Rules::groups` for a `&:` rule.
+    group: Option<usize>,
 }
 
 #[derive(Default)]
@@ -267,6 +269,11 @@ impl Make {
         if !ctx.conds.is_empty() {
             self.loc = Some(Loc { file: file.to_string(), line: first_line + text.matches('\n').count() });
             return self.fail(messages::missing_endif);
+        }
+        for (loc, id) in std::mem::take(&mut self.rules.group_pending) {
+            if !self.rules.recipe_seen.contains(&id) {
+                return Err(messages::group_needs_recipe(Some(&loc), &self.label()));
+            }
         }
         Ok(())
     }
@@ -687,6 +694,7 @@ impl Make {
     fn add_recipe_line(&mut self, ctx: &mut Ctx, loc: Loc, text: Option<String>) {
         let Some(rule) = ctx.rule.as_ref() else { return };
         if rule.double {
+            self.rules.recipe_seen.insert(rule.id);
             for t in rule.targets.clone() {
                 if let Some(d) = self.rules.entry(&t).dc.last_mut() {
                     if let Some(text) = &text {
@@ -702,7 +710,9 @@ impl Make {
             }
             return;
         }
-        let (id, targets) = (rule.id, rule.targets.clone());
+        let (id, targets, group) = (rule.id, rule.targets.clone(), rule.group);
+        self.rules.recipe_seen.insert(id);
+        let mut regrouped: Vec<String> = Vec::new();
         for t in targets {
             let tg = self.rules.entry(&t);
             if tg.recipe_rule != id {
@@ -719,10 +729,21 @@ impl Make {
                 tg.recipe_rule = id;
                 tg.recipe_loc = Some(loc.clone());
                 tg.has_recipe = true;
+                // A new recipe takes the target out of the group of the old one.
+                if let Some(old) = tg.group.take() {
+                    self.rules.groups[old].retain(|m| *m != t);
+                    if group.is_some() {
+                        regrouped.push(messages::overriding_group(&loc, &t));
+                    }
+                }
+                self.rules.entry(&t).group = group;
             }
             if let Some(text) = &text {
                 self.rules.entry(&t).recipe.push(RecipeLine { loc: loc.clone(), text: text.clone() });
             }
+        }
+        for m in regrouped.into_iter().rev() {
+            self.err(&m);
         }
     }
 
@@ -733,7 +754,7 @@ impl Make {
         self.rules.patterns.retain(|p| !(p.targets == rule.targets && p.prereqs == rule.prereqs));
         self.rules.patterns.push(rule);
         let idx = self.rules.patterns.len() - 1;
-        ctx.rule = Some(RuleCtx { targets: Vec::new(), id, pat: Some(idx), double: false });
+        ctx.rule = Some(RuleCtx { targets: Vec::new(), id, pat: Some(idx), double: false, group: None });
         if let Some(text) = inline {
             let loc = self.loc.clone().unwrap_or(Loc { file: String::new(), line: 0 });
             if text.is_empty() {
@@ -768,15 +789,15 @@ impl Make {
     }
 
     fn add_rule(&mut self, ctx: &mut Ctx, line: &str, joined: &str, raw: &str, colon: usize) -> R<()> {
-        let lhs = &line[..colon];
+        let mut lhs = &line[..colon];
         let mut after = &line[colon + 1..];
         let double = after.starts_with(':');
         if double {
             after = &after[1..];
         }
-        if lhs.trim_end().ends_with('&') {
-            // TODO(milestone 2): grouped targets.
-            return self.fail(|l, lab| messages::not_implemented(l, lab, "grouped targets"));
+        let grouped = lhs.trim_end().ends_with('&');
+        if grouped {
+            lhs = lhs.trim_end().trim_end_matches('&');
         }
         let semi = find_top(after, b';');
         let prereq_raw = semi.map_or(after, |p| &after[..p]);
@@ -948,7 +969,8 @@ impl Make {
                     let tg = self.rules.entry(t);
                     tg.single |= !double;
                     if double {
-                        tg.dc.push(DcRule { prereqs: normal.clone(), order_only: order.clone(), recipe: Vec::new() });
+                        let group = grouped.then(|| (id, targets.clone()));
+                        tg.dc.push(DcRule { prereqs: normal.clone(), order_only: order.clone(), recipe: Vec::new(), group });
                     } else {
                         tg.prereqs.extend(normal.iter().cloned());
                         tg.order_only.extend(order.iter().cloned());
@@ -961,7 +983,19 @@ impl Make {
                 }
             }
         }
-        ctx.rule = Some(RuleCtx { targets: real, id, pat: None, double });
+        let group = if grouped && !double && !real.is_empty() {
+            self.rules.groups.push(real.clone());
+            let loc = self.loc.clone().unwrap_or(Loc { file: String::new(), line: 0 });
+            self.rules.group_pending.push((loc, id));
+            Some(self.rules.groups.len() - 1)
+        } else {
+            None
+        };
+        if grouped && double && !real.is_empty() {
+            let loc = self.loc.clone().unwrap_or(Loc { file: String::new(), line: 0 });
+            self.rules.group_pending.push((loc, id));
+        }
+        ctx.rule = Some(RuleCtx { targets: real, id, pat: None, double, group });
         if let Some(text) = inline {
             let loc = self.loc.clone().unwrap_or(Loc { file: String::new(), line: 0 });
             let text = if text.is_empty() { None } else { Some(text) };

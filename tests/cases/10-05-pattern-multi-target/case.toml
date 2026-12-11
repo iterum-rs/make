@@ -1,0 +1,3 @@
+description = "10.5.1 pattern rule with several targets is one invocation"
+args = ["all"]
+compare_tree = true

@@ -1,0 +1,3 @@
+description = "4.10 &: one stale or missing member makes all out of date"
+args = ["baz"]
+compare_tree = true

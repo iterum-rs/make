@@ -1,0 +1,3 @@
+description = "10.5.1 pattern rule siblings: a target not rebuilt does not stale the other"
+args = ["all"]
+compare_tree = true

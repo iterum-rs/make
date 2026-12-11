@@ -1,0 +1,3 @@
+description = "4.10 &: .DELETE_ON_ERROR removes every changed member"
+args = ["foo"]
+compare_tree = true

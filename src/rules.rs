@@ -30,6 +30,8 @@ pub struct Target {
     pub single: bool,
     /// Target-specific variables, in definition order.
     pub vars: Vec<TVar>,
+    /// Index into `Rules::groups` when the recipe is shared with other targets (`&:`).
+    pub group: Option<usize>,
 }
 
 /// A target-specific or pattern-specific variable assignment (name and value unexpanded).
@@ -50,6 +52,8 @@ pub struct DcRule {
     pub prereqs: Vec<String>,
     pub order_only: Vec<String>,
     pub recipe: Vec<RecipeLine>,
+    /// `&::` rule: its id and all its targets (the recipe runs once for the whole group).
+    pub group: Option<(usize, Vec<String>)>,
 }
 
 /// An implicit (pattern) rule.
@@ -89,6 +93,12 @@ pub struct Rules {
     pub delete_on_error: bool,
     /// `.ONESHELL` was seen: a recipe runs as one script.
     pub oneshell: bool,
+    /// Members of each `&:` group.
+    pub groups: Vec<Vec<String>>,
+    /// `&:` rules waiting for a recipe: where they were written and their rule id.
+    pub group_pending: Vec<(Loc, usize)>,
+    /// Ids of rules that got a recipe (possibly empty).
+    pub recipe_seen: HashSet<usize>,
     /// `.SECONDEXPANSION` was seen: later prerequisite lists are expanded again when used.
     pub second_expansion: bool,
     /// `vpath` directives in order: raw pattern and its directories.

@@ -1,0 +1,3 @@
+description = "4.10 &: a prerequisite of one member also updates the group"
+args = ["foo"]
+compare_tree = true

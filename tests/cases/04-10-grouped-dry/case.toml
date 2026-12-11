@@ -1,0 +1,3 @@
+description = "4.10 &: -n prints one recipe"
+args = ["-n", "all"]
+compare_tree = true

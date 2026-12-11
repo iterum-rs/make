@@ -1,0 +1,3 @@
+description = "4.10 &: runs the recipe once for all members, $@ is the one asked"
+args = ["all"]
+compare_tree = true

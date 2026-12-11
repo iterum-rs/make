@@ -1,0 +1,3 @@
+description = "4.10 &: -t touches every member"
+args = ["-t", "foo"]
+compare_tree = true

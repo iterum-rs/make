@@ -145,6 +145,8 @@ pub struct Walk {
     disp: HashMap<String, String>,
     /// Found paths of every target seen by directory search (kept or not), for modification times.
     cur: HashMap<String, String>,
+    /// Ids of `&::` rules whose recipe already ran.
+    dc_ran: HashSet<usize>,
 }
 
 impl Walk {
@@ -743,6 +745,20 @@ impl Make {
             chosen = self.find_implicit(walk, &shown_name, 0, &mut Vec::new());
         }
         let mut n_impl = 0usize;
+        // Other targets of the chosen pattern rule: its recipe makes them too.
+        let mut pat_sibs: Vec<String> = Vec::new();
+        if let Some(c) = &chosen {
+            let pr = &self.rules.patterns[c.rule];
+            if pr.targets.len() > 1 && pr.suffix.is_none() {
+                for tp in &pr.targets {
+                    let n = tp.replacen('%', &c.stem, 1);
+                    let own = self.rules.get(&n).is_some_and(|t| t.has_recipe);
+                    if n != name && !own {
+                        pat_sibs.push(n);
+                    }
+                }
+            }
+        }
         let rule = match (explicit, chosen) {
             (None, None) if !phony => {
                 // A missing file named in `.INTERMEDIATE` or `.SECONDARY` needs no rule while its target exists.
@@ -782,6 +798,21 @@ impl Make {
             }
         };
         let mut rule = rule;
+        // A group counts as being as old as its oldest member, and as missing when one member is.
+        let mut group_mt = own_mtime;
+        if rule.has_recipe && !phony {
+            if let Some(g) = self.rules.get(orig_name).and_then(|t| t.group) {
+                for m in self.rules.groups[g].clone() {
+                    if m == orig_name {
+                        continue;
+                    }
+                    group_mt = match (group_mt, self.mt(&m)) {
+                        (Some(a), Some(b)) => Some(a.min(b)),
+                        _ => None,
+                    };
+                }
+            }
+        }
         // A missing intermediate (named in `.INTERMEDIATE` or `.SECONDARY`, or made by an implicit rule without
         // being mentioned) is not remade when its target is newer than its sources.
         let secondary = self.rules.secondary_all || self.rules.secondary.contains(name);
@@ -828,7 +859,7 @@ impl Make {
         let mut failed = false;
         let mut any_remade = false;
         let mut extra_newer = false;
-        let exists_before = own_mtime.is_some();
+        let exists_before = group_mt.is_some();
         // Explicit prerequisites are brought up to date before the implicit rule's, but the lists
         // `$^` and `$?` keep the implicit ones first.
         let visit = self.visit_order(name, rule.prereqs.len(), n_impl, rule.order_only.len());
@@ -858,7 +889,7 @@ impl Make {
             let p = &rule.prereqs[i];
             failed |= o.failed;
             any_remade |= o.remade;
-            let newer_file = match (self.mt(p), own_mtime) {
+            let newer_file = match (self.mt(p), group_mt) {
                 (Some(pm), Some(tm)) => pm > tm,
                 _ => false,
             };
@@ -886,14 +917,46 @@ impl Make {
             let p = &walk.path_of(p);
             failed |= o.failed;
             any_remade |= o.remade;
-            extra_newer |= matches!((self.mt(p), own_mtime), (Some(pm), Some(tm)) if pm > tm);
+            extra_newer |= matches!((self.mt(p), group_mt), (Some(pm), Some(tm)) if pm > tm);
         }
         walk.stack.pop();
         // An order-only prerequisite that is also a normal one counts as normal.
         order.retain(|p| !normal.contains(p));
+        // `&:` group: the other members are checked as well, and their prerequisites brought up to date.
+        let mut group_needs = false;
+        let mut siblings: Vec<String> = Vec::new();
+        if rule.has_recipe && !phony {
+            if let Some(g) = self.rules.get(orig_name).and_then(|t| t.group) {
+                for m in self.rules.groups[g].clone() {
+                    if m == orig_name {
+                        continue;
+                    }
+                    siblings.push(m.clone());
+                    if walk.done.contains_key(&m) {
+                        continue;
+                    }
+                    let mt_m = self.mt(&m);
+                    group_needs |= mt_m.is_none();
+                    let t = self.rules.get(&m).cloned().unwrap_or_default();
+                    walk.stack.push(m.clone());
+                    for (is_order, p) in t.prereqs.iter().map(|p| (false, p)).chain(t.order_only.iter().map(|p| (true, p))) {
+                        let o = self.update(walk, p, Some(&shown_name))?;
+                        if o.dropped {
+                            continue;
+                        }
+                        failed |= o.failed;
+                        if !is_order {
+                            let newer_file = matches!((self.mt(&walk.path_of(p)), mt_m), (Some(pm), Some(tm)) if pm > tm);
+                            group_needs |= newer_file || (o.remade && !self.is_new(&m));
+                        }
+                    }
+                    walk.stack.pop();
+                }
+            }
+        }
         let mut outcome = Outcome { failed, ..Outcome::default() };
         if !failed {
-            let needs = phony || !exists_before || (any_remade && !self.is_new(orig_name)) || extra_newer || !newer.is_empty() || self.opts.always_make;
+            let needs = phony || !exists_before || (any_remade && !self.is_new(orig_name)) || extra_newer || !newer.is_empty() || self.opts.always_make || group_needs;
             // An out-of-date target found by directory search is rebuilt where the makefile names it,
             // unless the directory is in `GPATH`.
             let mut target = name.to_string();
@@ -909,9 +972,16 @@ impl Make {
             }
             let name = target.as_str();
             if needs {
+                // `-t` only touches: each member is then handled (and touched) on its own.
+                if self.opts.touch {
+                    siblings.clear();
+                } else {
+                    siblings.extend(pat_sibs);
+                }
                 outcome.remade = true;
                 self.touch_skipped = 0;
                 self.set_trace_reason(phony, exists_before, &newer);
+                let sib_before: Vec<Option<SystemTime>> = siblings.iter().map(|m| mtime(m)).collect();
                 let ran = self.run_recipe(name, &rule.recipe, &normal, &newer, &order, rule.stem.as_deref());
                 if ran.is_ok() {
                     if self.opts.touch && !phony && rule.has_recipe && (rule.recipe.is_empty() || self.touch_skipped > 0) {
@@ -923,7 +993,18 @@ impl Make {
                     outcome.remade = phony || after.is_none() || after != real_before || (self.opts.dry_run && rule.has_recipe);
                 }
                 if let Err(e) = ran {
-                    let deleted = if matches!(e, RecipeError::Failed(_)) { self.delete_on_error(name, own_mtime) } else { None };
+                    let mut deleted = if matches!(e, RecipeError::Failed(_)) { self.delete_on_error(name, own_mtime) } else { None };
+                    if matches!(e, RecipeError::Failed(_)) {
+                        for (m, before) in siblings.iter().zip(&sib_before) {
+                            if let Some(d) = self.delete_on_error(m, *before) {
+                                let d = d.replacen("*** ", &format!("*** [{name}] "), 1);
+                                deleted = Some(match deleted {
+                                    Some(prev) => format!("{prev}\n{d}"),
+                                    None => d,
+                                });
+                            }
+                        }
+                    }
                     if self.opts.keep_going && matches!(e, RecipeError::Failed(_)) {
                         if let RecipeError::Failed(line) = e {
                             self.err(&line);
@@ -949,6 +1030,9 @@ impl Make {
         }
         if let (Some(p), false) = (found, outcome.failed) {
             walk.found.insert(orig_name.to_string(), p);
+        }
+        for m in siblings {
+            walk.done.entry(m).or_insert(outcome);
         }
         walk.done.insert(orig_name.to_string(), outcome);
         Ok(outcome)
@@ -1149,8 +1233,10 @@ impl Make {
             let o = self.update(walk, p, Some(shown))?;
             extra_failed |= o.failed;
         }
+        let mut member_mt: HashMap<String, Option<SystemTime>> = HashMap::new();
         for r in rules {
             let (mut failed, mut any_remade) = (extra_failed, false);
+            let mut group_needs = false;
             let (mut normal, mut newer, mut order) = (Vec::new(), Vec::new(), Vec::new());
             // Prerequisites are visited in `--shuffle` order but listed in declared order.
             let mut normal_i: Vec<(usize, String, bool)> = Vec::new();
@@ -1189,8 +1275,22 @@ impl Make {
                 outcome.failed = true;
                 continue;
             }
-            let needs = phony || own.is_none() || (r.prereqs.is_empty() && r.order_only.is_empty()) || any_remade || !newer.is_empty() || self.opts.always_make;
+            // `&::` group: one run of the recipe serves every target of the rule.
+            if let Some((gid, members)) = &r.group {
+                if walk.dc_ran.contains(gid) && !self.opts.touch {
+                    outcome.remade = true;
+                    continue;
+                }
+                for m in members.iter().filter(|m| m.as_str() != name) {
+                    let mt_m = *member_mt.entry(m.clone()).or_insert_with(|| self.mt(m));
+                    group_needs |= mt_m.is_none() || normal.iter().any(|p| matches!((self.mt(p), mt_m), (Some(pm), Some(tm)) if pm > tm));
+                }
+            }
+            let needs = phony || own.is_none() || (r.prereqs.is_empty() && r.order_only.is_empty()) || any_remade || !newer.is_empty() || self.opts.always_make || group_needs;
             if needs && !r.recipe.is_empty() {
+                if let Some((gid, _)) = &r.group {
+                    walk.dc_ran.insert(*gid);
+                }
                 outcome.remade = true;
                 self.touch_skipped = 0;
                 self.set_trace_reason(phony, own.is_some(), &newer);

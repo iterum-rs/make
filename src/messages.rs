@@ -102,6 +102,14 @@ pub fn ignoring_old_recipe(loc: &Loc, target: &str) -> String {
     format!("{loc}: warning: ignoring old recipe for target '{target}'")
 }
 
+pub fn overriding_group(loc: &Loc, target: &str) -> String {
+    format!("{loc}: warning: overriding group membership for target '{target}'")
+}
+
+pub fn group_needs_recipe(loc: Option<&Loc>, label: &str) -> Fatal {
+    fatal(loc, label, "grouped targets must provide a recipe")
+}
+
 pub fn no_such_file(label: &str, path: &str) -> String {
     format!("{label}: {path}: No such file or directory")
 }
