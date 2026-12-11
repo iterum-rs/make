@@ -1,0 +1,2 @@
+description = "5.3.1 .ONESHELL: a failure before the last line is not noticed; exit status is"
+args = ["-k", "a", "d", "e"]

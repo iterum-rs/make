@@ -1,0 +1,2 @@
+description = "5.3.1 .ONESHELL with -s and -i"
+args = ["-s", "-i", "a"]

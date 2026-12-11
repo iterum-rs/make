@@ -1350,6 +1350,27 @@ impl Make {
             }
             pieces.push((line, cur));
         }
+        // `.ONESHELL`: the whole recipe is one script; only its first line's prefixes count, and a POSIX-style
+        // shell gets the prefixes of the other lines removed.
+        let any_recursive = recipe.iter().any(|l| l.text.contains("$(MAKE)") || l.text.contains("${MAKE}"));
+        if self.rules.oneshell && !pieces.is_empty() {
+            let posix = self
+                .shell_and_flags()
+                .map_err(RecipeError::Fatal)?
+                .first()
+                .is_some_and(|s| matches!(s.rsplit('/').next(), Some("sh" | "bash" | "dash" | "ksh" | "ash" | "zsh")));
+            let mut script = pieces[0].1.clone();
+            for (_, p) in &pieces[1..] {
+                script.push('\n');
+                if posix {
+                    script.push_str(p.trim_start_matches(|c: char| c.is_whitespace() || matches!(c, '@' | '-' | '+')));
+                } else {
+                    script.push_str(p);
+                }
+            }
+            let first = pieces[0].0;
+            pieces = vec![(first, script)];
+        }
         for (line, expanded) in pieces.iter().map(|(l, e)| (*l, e)) {
             self.loc = Some(line.loc.clone());
             let mut s = expanded.trim_start();
@@ -1372,7 +1393,7 @@ impl Make {
             }
             silent |= self.opts.silent || self.rules.silent_all || self.rules.silent.contains(target);
             ignore |= self.opts.ignore_errors || self.rules.ignore_all || self.rules.ignore.contains(target);
-            let recursive = line.text.contains("$(MAKE)") || line.text.contains("${MAKE}");
+            let recursive = if self.rules.oneshell { any_recursive } else { line.text.contains("$(MAKE)") || line.text.contains("${MAKE}") };
             if self.opts.touch && !(force || recursive) {
                 self.touch_skipped += 1;
                 continue;

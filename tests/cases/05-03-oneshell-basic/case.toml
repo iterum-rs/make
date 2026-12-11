@@ -1,0 +1,2 @@
+description = "5.3.1 .ONESHELL: one script, first-line prefixes, inner prefixes removed"
+args = ["a", "b", "c", "d"]

@@ -1,0 +1,2 @@
+description = "5.3.1 .ONESHELL: only POSIX-style shells lose the inner prefixes"
+args = ["a"]

@@ -1,0 +1,2 @@
+description = "5.3.1 .ONESHELL with -n: + on the first line or $(MAKE) anywhere runs the whole recipe"
+args = ["-n", "a", "b", "c", "d"]

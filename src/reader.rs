@@ -933,8 +933,9 @@ impl Make {
                     self.rules.ignore.extend(normal.iter().cloned());
                 }
                 // Accepted without effect: nothing here depends on them yet.
+                ".ONESHELL" => self.rules.oneshell = true,
                 ".NOTINTERMEDIATE"
-                | ".ONESHELL" | ".POSIX" | ".NOTPARALLEL" | ".EXPORT_ALL_VARIABLES"
+                | ".POSIX" | ".NOTPARALLEL" | ".EXPORT_ALL_VARIABLES"
                 | ".LOW_RESOLUTION_TIME" => {
                     if t == ".EXPORT_ALL_VARIABLES" {
                         self.vars.export_all = true;

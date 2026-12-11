@@ -1,0 +1,2 @@
+description = "5.3.1 .ONESHELL with ; recipes, double colon and pattern rules"
+args = ["e", "f", "g.out"]

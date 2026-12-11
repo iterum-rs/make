@@ -87,6 +87,8 @@ pub struct Rules {
     /// Files named as prerequisites of special targets (`.PRECIOUS`, `.SILENT`, ...).
     pub special_mentions: HashSet<String>,
     pub delete_on_error: bool,
+    /// `.ONESHELL` was seen: a recipe runs as one script.
+    pub oneshell: bool,
     /// `.SECONDEXPANSION` was seen: later prerequisite lists are expanded again when used.
     pub second_expansion: bool,
     /// `vpath` directives in order: raw pattern and its directories.

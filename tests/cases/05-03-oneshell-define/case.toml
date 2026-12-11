@@ -1,0 +1,2 @@
+description = "5.3.1 .ONESHELL: prefixes inside expanded newlines, blank lines, indentation"
+args = ["a", "b", "c", "d"]
