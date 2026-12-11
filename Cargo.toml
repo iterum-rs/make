@@ -10,3 +10,6 @@ rust-version = "1.85"
 [[bin]]
 name = "iterum-make"
 path = "src/main.rs"
+
+[workspace]
+members = ["tools/difftest"]

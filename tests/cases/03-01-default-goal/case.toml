@@ -1,0 +1,2 @@
+description = "2.3 What Makes a Makefile / 4.3 default goal is the first target"
+args = ["-n"]

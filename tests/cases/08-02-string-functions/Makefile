@@ -1,0 +1,12 @@
+$(info [$(subst ee,EE,feet on the street)])
+$(info [$(patsubst %.c,%.o,x.c y.c z.h)])
+$(info [$(strip   a   b    c  )])
+$(info [$(findstring b,abc)] [$(findstring x,abc)])
+$(info [$(filter %.c %.s,a.c b.o c.s)])
+$(info [$(filter-out %.c,a.c b.o c.s)])
+$(info [$(sort foo bar lose bar)])
+$(info [$(word 2,foo bar baz)] [$(word 5,foo bar)])
+$(info [$(wordlist 2,3,a b c d)])
+$(info [$(words a b c)])
+$(info [$(firstword a b c)] [$(lastword a b c)])
+all: ;

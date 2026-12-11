@@ -1,0 +1,2 @@
+description = "4.2 Rule syntax; builds two files from inputs"
+compare_tree = true

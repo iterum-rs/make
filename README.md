@@ -17,6 +17,20 @@ rules, `make -n`) is starting.
 
 Details: [`docs/verification.md`](docs/verification.md). Design: [`docs/architecture.md`](docs/architecture.md).
 
+## Running the harness
+
+```sh
+cargo build -p iterum-make                     # program under test: target/debug/iterum-make
+cargo run -q -p difftest -- [-v] [--filter SUBSTR] [--make-under-test PATH]
+cargo run -q -p difftest -- --update-known-failures
+cargo test -p difftest
+```
+
+Each case in `tests/cases/<section-slug>/` (makefiles, inputs, `case.toml`) is run by `/usr/bin/make` and by the
+program under test in scratch copies, then exit status, stdout, stderr (and optionally the file tree) are
+compared. `tests/known-failures.txt` lists the cases expected to fail; `difftest` exits 1 on any regression
+or unexpected pass. `-v` prints a diff for each regression.
+
 ## Clean-room
 
 GNU make is GPL-licensed; this project is MIT. We work only from the GNU make manual, man pages and the

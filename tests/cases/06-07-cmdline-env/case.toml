@@ -1,0 +1,3 @@
+description = "6.10 Variables from the Environment; command-line override"
+args = ["X=cli"]
+env = { X = "env", Y = "env" }
