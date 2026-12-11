@@ -682,8 +682,14 @@ impl Make {
             Some((a, b)) => (a.to_string(), b.to_string()),
             None => (prereq_s.clone(), String::new()),
         };
-        let normal: Vec<String> = words(&normal_s).into_iter().map(norm_name).collect();
-        let order: Vec<String> = words(&order_s).into_iter().map(norm_name).collect();
+        let split = |t: &str| -> Vec<String> {
+            if self.rules.second_expansion {
+                split_deferred(t).into_iter().map(|w| norm_name(&w)).collect()
+            } else {
+                words(t).into_iter().map(norm_name).collect()
+            }
+        };
+        let (normal, order) = (split(&normal_s), split(&order_s));
         if targets.is_empty() {
             ctx.rule = None;
             return Ok(());
@@ -736,6 +742,7 @@ impl Make {
                     self.rules.precious.extend(normal.iter().cloned());
                 }
                 ".DELETE_ON_ERROR" => self.rules.delete_on_error = true,
+                ".SECONDEXPANSION" => self.rules.second_expansion = true,
                 ".INTERMEDIATE" => self.rules.intermediate.extend(normal.iter().cloned()),
                 ".SECONDARY" => {
                     if normal.is_empty() {
@@ -836,6 +843,34 @@ pub fn split_eq_args(s: &str) -> Option<(String, String)> {
     let b = parts.pop()?;
     let a = parts.pop()?;
     Some((a, b))
+}
+
+/// Split a prerequisite list on blanks, keeping `$(...)` / `${...}` references (still unexpanded after the
+/// first expansion of a `.SECONDEXPANSION` rule) in one piece.
+pub fn split_deferred(s: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut depth = 0usize;
+    let mut prev = '\0';
+    for c in s.chars() {
+        if depth == 0 && c.is_whitespace() {
+            if !cur.is_empty() {
+                out.push(std::mem::take(&mut cur));
+            }
+        } else {
+            if (c == '(' || c == '{') && (depth > 0 || prev == '$') {
+                depth += 1;
+            } else if (c == ')' || c == '}') && depth > 0 {
+                depth -= 1;
+            }
+            cur.push(c);
+        }
+        prev = c;
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    out
 }
 
 #[cfg(test)]

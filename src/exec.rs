@@ -384,6 +384,10 @@ impl Make {
                 t
             }
         };
+        let mut rule = rule;
+        if self.rules.second_expansion {
+            self.second_expand(name, &mut rule, n_impl)?;
+        }
         walk.stack.push(name.to_string());
         let mut failed = false;
         let mut any_remade = false;
@@ -451,6 +455,46 @@ impl Make {
         }
         walk.done.insert(name.to_string(), outcome);
         Ok(outcome)
+    }
+
+    /// Second expansion of prerequisite lists (manual 3.9), within the automatic variables `$@` and `$*`.
+    /// The first `skip` normal prerequisites (from an implicit rule) were already expanded.
+    fn second_expand(&mut self, name: &str, rule: &mut crate::rules::Target, skip: usize) -> R<()> {
+        let has = |v: &[String]| v.iter().any(|w| w.contains('$'));
+        if !has(&rule.prereqs[skip.min(rule.prereqs.len())..]) && !has(&rule.order_only) {
+            return Ok(());
+        }
+        let stem = rule.stem.clone().unwrap_or_else(|| explicit_stem(&self.rules.suffixes, name));
+        for k in ["<", "^", "+", "?", "|", "%"] {
+            self.auto.insert(k.into(), String::new());
+        }
+        self.auto.insert("@".into(), name.to_string());
+        self.auto.insert("*".into(), stem);
+        let mut result = Ok(());
+        let pass = |this: &mut Self, list: &[String], from: usize| -> R<Vec<String>> {
+            let mut out: Vec<String> = list[..from.min(list.len())].to_vec();
+            for w in &list[from.min(list.len())..] {
+                if w.contains('$') {
+                    let e = this.expand(w)?;
+                    out.extend(crate::expand::words(&e).into_iter().map(crate::reader::norm_name));
+                } else {
+                    out.push(w.clone());
+                }
+            }
+            Ok(out)
+        };
+        match pass(self, &rule.prereqs, skip) {
+            Ok(v) => rule.prereqs = v,
+            Err(e) => result = Err(e),
+        }
+        if result.is_ok() {
+            match pass(self, &rule.order_only, 0) {
+                Ok(v) => rule.order_only = v,
+                Err(e) => result = Err(e),
+            }
+        }
+        self.auto.clear();
+        result
     }
 
     /// `.DELETE_ON_ERROR`: remove a target a failed recipe left modified; returns the message to print.

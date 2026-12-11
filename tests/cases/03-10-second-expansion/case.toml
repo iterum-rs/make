@@ -1,0 +1,2 @@
+description = "3.9 secondary expansion of explicit rules"
+args = ["main", "lib"]

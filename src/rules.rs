@@ -75,6 +75,8 @@ pub struct Rules {
     pub secondary: HashSet<String>,
     pub secondary_all: bool,
     pub delete_on_error: bool,
+    /// `.SECONDEXPANSION` was seen: later prerequisite lists are expanded again when used.
+    pub second_expansion: bool,
     pub pattern_vars: Vec<(String, TVar)>,
 }
 
