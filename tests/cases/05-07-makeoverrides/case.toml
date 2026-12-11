@@ -1,0 +1,2 @@
+description = "MAKEOVERRIDES lists command-line definitions, first definition place, last value"
+args = ["A=1", "B=2", "A=3"]

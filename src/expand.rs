@@ -374,7 +374,7 @@ impl Make {
             && self.vars.get(name).is_none()
             && !self.auto.contains_key(name)
             && self.auto_variant(name).is_none()
-            && !matches!(name, ".VARIABLES" | "VPATH" | "MAKE_RESTARTS" | "MAKECMDGOALS" | "SUFFIXES")
+            && !matches!(name, ".VARIABLES" | "VPATH" | "MAKE_RESTARTS" | "MAKECMDGOALS" | "SUFFIXES" | "GPATH" | "MAKEOVERRIDES" | "MAKE_TERMOUT" | "MAKE_TERMERR" | "-*-command-variables-*-" | ".DEFAULT")
         {
             // `$(@D)` and friends are reported under the name of the automatic variable.
             let mut cs = name.chars();

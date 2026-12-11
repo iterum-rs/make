@@ -1,0 +1,2 @@
+description = "--shuffle=identity keeps the declared order"
+args = ["--shuffle=identity"]

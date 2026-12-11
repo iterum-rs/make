@@ -49,6 +49,10 @@ pub struct Make {
     pub scope_depth: usize,
     /// Included makefiles that could not be opened: (where, name, optional).
     pub missing_includes: Vec<(Loc, String, bool)>,
+    /// Message printed before the next error: an included makefile is missing and being remade.
+    pub include_notice: std::cell::RefCell<Option<String>>,
+    /// Error messages are dropped (remaking an optional makefile).
+    pub mute_errors: std::cell::Cell<bool>,
     /// Makefiles read so far, in order (candidates for remaking).
     pub makefiles_read: Vec<String>,
     /// Working directory at startup (restored before a restart).
@@ -63,6 +67,8 @@ pub struct Make {
     pub old_files: HashSet<String>,
     /// Recipe lines skipped by `-t` while running the current recipe (and blank ones).
     pub touch_skipped: u32,
+    /// `--trace`: why the target whose recipe is about to run is rebuilt.
+    pub trace_reason: Option<String>,
     /// `-w` was given on the command line (a makefile's `--no-print-directory` cannot cancel it).
     pub w_from_cli: bool,
     /// `-s` (true) or `--no-silent` (false) given on the command line: a makefile's `MAKEFLAGS` cannot undo it.
@@ -94,6 +100,8 @@ impl Make {
             scope: Vec::new(),
             scope_depth: 0,
             missing_includes: Vec::new(),
+            include_notice: std::cell::RefCell::new(None),
+            mute_errors: std::cell::Cell::new(false),
             makefiles_read: Vec::new(),
             orig_cwd: std::env::current_dir().ok(),
             want_dir: Cell::new(false),
@@ -101,6 +109,7 @@ impl Make {
             new_files: HashSet::new(),
             old_files: HashSet::new(),
             touch_skipped: 0,
+            trace_reason: None,
             w_from_cli: false,
             silent_from_cli: None,
             skew: Cell::new(false),
@@ -131,7 +140,13 @@ impl Make {
     }
 
     pub fn err(&self, s: &str) {
+        if self.mute_errors.get() {
+            return;
+        }
         self.announce();
+        if let Some(m) = self.include_notice.borrow_mut().take() {
+            let _ = writeln!(std::io::stderr().lock(), "{m}");
+        }
         let mut o = std::io::stderr().lock();
         // A message located in `-E` text has no file name: it is printed as from the program itself.
         let rest = s.strip_prefix(':').map(|r| r.trim_start_matches(|c: char| c.is_ascii_digit())).and_then(|r| r.strip_prefix(": "));

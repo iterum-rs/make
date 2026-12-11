@@ -1,0 +1,2 @@
+description = "--trace is listed in MAKEFLAGS after -I"
+args = ["--trace", "-k", "-I.", "--no-print-directory"]

@@ -1,0 +1,2 @@
+description = "-s after --no-silent leaves only s in MAKEFLAGS"
+args = ["--no-silent", "-s"]

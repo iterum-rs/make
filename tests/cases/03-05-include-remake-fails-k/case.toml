@@ -1,0 +1,2 @@
+description = "-k lists every makefile that failed to remake at the end"
+args = ["-k"]

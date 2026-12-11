@@ -1,0 +1,2 @@
+description = "bare .SECONDARY makes every missing file skippable"
+args = ["-n", "a.o"]

@@ -1,0 +1,2 @@
+description = "--trace prints nothing under -q"
+args = ["--trace", "-q"]

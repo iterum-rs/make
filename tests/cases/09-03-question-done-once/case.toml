@@ -1,0 +1,2 @@
+description = "-q does not rerun a target already found out of date"
+args = ["-q", "e", "c"]

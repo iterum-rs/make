@@ -1,0 +1,2 @@
+description = "-q: a + line exiting 1 means out of date"
+args = ["-q", "five"]

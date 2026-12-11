@@ -1,0 +1,2 @@
+description = "-w -q: the remake runs a command, so the directory notices appear"
+args = ["-w", "-q"]

@@ -540,7 +540,7 @@ impl Make {
                             candidates.extend(self.include_dirs_list().iter().map(|d| norm_name(&format!("{d}/{f}"))));
                         }
                         for c in candidates {
-                            if std::path::Path::new(&c).is_file() {
+                            if std::fs::metadata(&c).is_ok_and(|m| !m.is_dir()) {
                                 found = Some(c);
                                 break;
                             }

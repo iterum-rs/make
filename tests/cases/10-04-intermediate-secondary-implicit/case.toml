@@ -1,0 +1,2 @@
+description = "a missing .SECONDARY file made by a pattern rule is skipped like an intermediate"
+args = ["-n", "a.o"]

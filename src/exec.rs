@@ -240,6 +240,9 @@ fn fmt_g(v: f64, prec: usize) -> String {
 
 /// `--shuffle` permutation: `reverse` or a seeded Fisher-Yates driven by a small generator.
 fn shuffle_slice<T>(v: &mut [T], mode: &str, salt: &str) {
+    if mode == "identity" {
+        return;
+    }
     if mode == "reverse" {
         v.reverse();
         return;
@@ -302,6 +305,21 @@ impl Make {
     pub fn skew_final(&self) {
         if self.skew.get() {
             self.err(&format!("{}: warning:  Clock skew detected.  Your build may be incomplete.", self.label()));
+        }
+    }
+
+    /// `--trace`: remember why the recipe about to run is needed.
+    fn set_trace_reason(&mut self, phony: bool, exists: bool, newer: &[String]) {
+        if self.opts.trace {
+            self.trace_reason = Some(if phony {
+                "target is .PHONY".to_string()
+            } else if !exists {
+                "target does not exist".to_string()
+            } else if !newer.is_empty() {
+                newer.join(" ")
+            } else {
+                "unknown reasons".to_string()
+            });
         }
     }
 
@@ -557,6 +575,7 @@ impl Make {
         let mut walk = Walk::default();
         self.fill_mentioned(&mut walk);
         let mut status = 0;
+        let mut question_hit = false;
         let mut goals: Vec<String> = goals.to_vec();
         if let Some(mode) = self.opts.shuffle.clone() {
             shuffle_slice(&mut goals, &mode, "");
@@ -564,7 +583,18 @@ impl Make {
         for g in &goals {
             let before = self.ran;
             let seen = walk.done.contains_key(g);
-            let o = self.update(&mut walk, g, None)?;
+            let o = match self.update(&mut walk, g, None) {
+                Ok(o) => o,
+                // `-q` found a recipe that would run: the remaining goals are still examined.
+                Err(f) if f.0.is_empty() && self.questioning() => {
+                    for n in std::mem::take(&mut walk.stack) {
+                        walk.done.insert(n, Outcome { remade: true, ..Outcome::default() });
+                    }
+                    question_hit = true;
+                    continue;
+                }
+                Err(f) => return Err(f),
+            };
             let shown = walk.path_of(g);
             if o.failed {
                 status = 2;
@@ -604,7 +634,7 @@ impl Make {
                 }
             }
         }
-                if self.questioning() && status == 0 && self.ran > 0 {
+        if self.questioning() && status == 0 && (self.ran > 0 || question_hit) {
             status = 1;
         }
         self.skew_final();
@@ -739,34 +769,37 @@ impl Make {
                 t.has_recipe = true;
                 t.stem = Some(c.stem.clone());
                 walk.implicit.insert(name.to_string());
-                let secondary = self.rules.secondary_all || self.rules.secondary.contains(name);
-                let intermediate = self.rules.intermediate.contains(name)
-                    || (!walk.mentioned.contains(name) && needed_by.is_some() && !secondary);
-                if intermediate && !self.rules.precious.contains(name) {
-                    // A missing intermediate is not remade when its target is newer than its sources.
-                    let parent_mt = needed_by.and_then(|n| self.mt(walk.cur.get(n).map_or(n, |p| p.as_str())));
-                    if let (None, Some(pm)) = (own_mtime, parent_mt) {
-                        let mut stale = false;
-                        walk.stack.push(name.to_string());
-                        for p in &t.prereqs {
-                            let o = self.update(walk, p, Some(&shown_name))?;
-                            stale |= o.remade || o.failed || self.mt(&walk.path_of(p)).is_some_and(|m| m > pm);
-                        }
-                        walk.stack.pop();
-                        if !stale {
-                            let o = Outcome::default();
-                            walk.done.insert(name.to_string(), o);
-                            return Ok(o);
-                        }
-                    }
-                    if own_mtime.is_none() {
-                        walk.intermediates.push(name.to_string());
-                    }
-                }
                 t
             }
         };
         let mut rule = rule;
+        // A missing intermediate (named in `.INTERMEDIATE` or `.SECONDARY`, or made by an implicit rule without
+        // being mentioned) is not remade when its target is newer than its sources.
+        let secondary = self.rules.secondary_all || self.rules.secondary.contains(name);
+        let named = self.rules.intermediate.contains(name);
+        let implicit_inter = walk.implicit.contains(name) && !walk.mentioned.contains(name) && needed_by.is_some();
+        let precious = self.rules.precious.contains(name);
+        if named || secondary || (implicit_inter && !precious) {
+            let parent_mt = needed_by.and_then(|n| self.mt(walk.cur.get(n).map_or(n, |p| p.as_str())));
+            if let (None, Some(pm), false) = (own_mtime, parent_mt, self.opts.always_make) {
+                let mut stale = false;
+                walk.stack.push(name.to_string());
+                let prereqs = rule.prereqs.clone();
+                for p in &prereqs {
+                    let o = self.update(walk, p, Some(&shown_name))?;
+                    stale |= o.remade || o.failed || self.mt(&walk.path_of(p)).is_some_and(|m| m > pm);
+                }
+                walk.stack.pop();
+                if !stale {
+                    let o = Outcome::default();
+                    walk.done.insert(name.to_string(), o);
+                    return Ok(o);
+                }
+            }
+            if own_mtime.is_none() && (named || (implicit_inter && !secondary)) && !precious {
+                walk.intermediates.push(name.to_string());
+            }
+        }
         if self.rules.second_expansion {
             self.second_expand(name, &mut rule, n_impl)?;
         }
@@ -817,7 +850,7 @@ impl Make {
                 continue;
             }
             normal_i.push(i);
-            if (o.remade && !self.is_new(orig_name)) || !exists_before || newer_file {
+            if (o.remade && !self.is_new(orig_name)) || !exists_before || newer_file || phony || self.opts.always_make {
                 newer_i.push(i);
             }
         }
@@ -860,6 +893,7 @@ impl Make {
             if needs {
                 outcome.remade = true;
                 self.touch_skipped = 0;
+                self.set_trace_reason(phony, exists_before, &newer);
                 let ran = self.run_recipe(name, &rule.recipe, &normal, &newer, &order, rule.stem.as_deref());
                 if ran.is_ok() {
                     if self.opts.touch && !phony && rule.has_recipe && (rule.recipe.is_empty() || self.touch_skipped > 0) {
@@ -882,6 +916,9 @@ impl Make {
                         outcome.failed = true;
                         outcome.own_failure = true;
                     } else {
+                        if matches!(e, RecipeError::Question) {
+                            walk.done.insert(orig_name.to_string(), Outcome { remade: true, ..Outcome::default() });
+                        }
                         let mut f = e.into_fatal();
                         if let Some(d) = deleted {
                             f.0.push('\n');
@@ -1097,27 +1134,39 @@ impl Make {
         for r in rules {
             let (mut failed, mut any_remade) = (extra_failed, false);
             let (mut normal, mut newer, mut order) = (Vec::new(), Vec::new(), Vec::new());
-            for p in &r.prereqs {
+            // Prerequisites are visited in `--shuffle` order but listed in declared order.
+            let mut normal_i: Vec<(usize, String, bool)> = Vec::new();
+            let mut order_i: Vec<(usize, String)> = Vec::new();
+            for (is_order, i) in self.visit_order(name, r.prereqs.len(), 0, r.order_only.len()) {
+                if is_order {
+                    let p = &r.order_only[i];
+                    let o = self.update(walk, p, Some(shown))?;
+                    if !o.dropped {
+                        order_i.push((i, walk.path_of(p)));
+                        failed |= o.failed;
+                    }
+                    continue;
+                }
+                let p = &r.prereqs[i];
                 let o = self.update(walk, p, Some(shown))?;
                 if o.dropped {
                     continue;
                 }
                 let p = &walk.path_of(p);
-                normal.push(p.clone());
                 failed |= o.failed;
                 any_remade |= o.remade;
                 let newer_file = matches!((self.mt(p), own), (Some(pm), Some(tm)) if pm > tm);
-                if o.remade || own.is_none() || newer_file {
-                    newer.push(p.clone());
+                normal_i.push((i, p.clone(), o.remade || own.is_none() || newer_file || phony || self.opts.always_make));
+            }
+            normal_i.sort_by_key(|e| e.0);
+            order_i.sort_by_key(|e| e.0);
+            for (_, p, is_newer) in normal_i {
+                normal.push(p.clone());
+                if is_newer {
+                    newer.push(p);
                 }
             }
-            for p in &r.order_only {
-                let o = self.update(walk, p, Some(shown))?;
-                if !o.dropped {
-                    order.push(walk.path_of(p));
-                    failed |= o.failed;
-                }
-            }
+            order.extend(order_i.into_iter().map(|e| e.1));
             if failed {
                 outcome.failed = true;
                 continue;
@@ -1126,6 +1175,7 @@ impl Make {
             if needs && !r.recipe.is_empty() {
                 outcome.remade = true;
                 self.touch_skipped = 0;
+                self.set_trace_reason(phony, own.is_some(), &newer);
                 let ran = self.run_recipe(name, &r.recipe, &normal, &newer, &order, None);
                 if ran.is_ok() && self.opts.touch && !phony && self.touch_skipped > 0 {
                     self.touch_file(name);
@@ -1139,6 +1189,9 @@ impl Make {
                         outcome.own_failure = true;
                     } else {
                         walk.stack.pop();
+                        if matches!(e, RecipeError::Question) {
+                            walk.done.insert(name.to_string(), Outcome { remade: true, ..Outcome::default() });
+                        }
                         return Err(e.into_fatal());
                     }
                 }
@@ -1252,6 +1305,11 @@ impl Make {
     }
 
     fn run_lines(&mut self, target: &str, recipe: &[RecipeLine]) -> Result<(), RecipeError> {
+        if let Some(reason) = self.trace_reason.take() {
+            if let (Some(first), false) = (recipe.first(), self.opts.touch) {
+                self.out(&format!("{}:{}: update target '{}' due to: {}", first.loc.file, first.loc.line, target, reason));
+            }
+        }
         // GNU make expands every line of a recipe before running the first one.
         let mut expanded_lines = Vec::with_capacity(recipe.len());
         for line in recipe {
@@ -1310,13 +1368,21 @@ impl Make {
             } else {
                 self.ran += 1;
             }
-            if !silent || self.opts.dry_run {
+            if !silent || self.opts.dry_run || self.opts.trace {
                 self.out(s);
             }
             if self.opts.dry_run && !(force || recursive) {
                 continue;
             }
             let ended = self.run_command(s).map_err(RecipeError::Fatal)?;
+            // `-q`: a recursive (or `+`) line exiting with status 1 reports "out of date", not an error.
+            if self.questioning() && (force || recursive) && matches!(ended, Ended::Code(1)) {
+                if ignore && !self.opts.silent {
+                    let msg = messages::recipe_failed(&self.label(), &line.loc.clone(), target, "Error 1", true);
+                    self.err(&msg);
+                }
+                return Err(RecipeError::Question);
+            }
             if !matches!(ended, Ended::Code(0)) {
                 let loc = line.loc.clone();
                 // With `--shuffle`, failures name the mode so the run can be repeated.

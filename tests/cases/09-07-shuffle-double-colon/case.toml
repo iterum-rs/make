@@ -1,0 +1,2 @@
+description = "--shuffle=reverse also reverses the prerequisites of double-colon rules"
+args = ["--shuffle=reverse"]

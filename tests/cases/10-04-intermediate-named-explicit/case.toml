@@ -1,0 +1,2 @@
+description = "a missing explicit .INTERMEDIATE target is not remade when its target is up to date"
+args = ["-n", "a.o"]

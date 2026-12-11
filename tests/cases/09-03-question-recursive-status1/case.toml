@@ -1,0 +1,2 @@
+description = "-q: a recursive line exiting 1 means out of date, not an error"
+args = ["-q", "five"]

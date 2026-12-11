@@ -20,6 +20,8 @@ pub struct Options {
     pub no_builtin_rules: bool,
     pub no_builtin_vars: bool,
     pub always_make: bool,
+    /// `--trace`: explain why each target is rebuilt and echo every recipe line.
+    pub trace: bool,
     pub print_directory: bool,
     pub no_print_directory: bool,
     pub no_silent: bool,
@@ -80,6 +82,9 @@ impl Options {
     /// Long options and `-I` words that follow the letters in `MAKEFLAGS`.
     fn extra_words(&self) -> Vec<String> {
         let mut v: Vec<String> = self.include_dirs.iter().map(|d| format!("-I{d}")).collect();
+        if self.trace {
+            v.push("--trace".to_string());
+        }
         if self.no_print_directory {
             v.push("--no-print-directory".to_string());
         }
@@ -101,16 +106,21 @@ impl Options {
         self.evals.iter().map(|e| format!("--eval={}", esc(e))).collect::<Vec<_>>().join(" ")
     }
 
-    /// Command-line assignments as `MAKEFLAGS` lists them: the last definition of each name, newest first.
+    /// Command-line assignments as `MAKEFLAGS` lists them: each name at the place of its first definition and
+    /// with its last value, newest name first.
     fn flag_assignments(&self) -> Vec<String> {
         let name_of = |a: &String| crate::reader::split_assignment(a).map(|(l, _, _)| l.trim().to_string());
+        let mut names: Vec<Option<String>> = Vec::new();
         let mut out: Vec<String> = Vec::new();
-        for (i, a) in self.assignments.iter().enumerate() {
+        for a in &self.assignments {
             let n = name_of(a);
-            if self.assignments[i + 1..].iter().any(|b| name_of(b) == n) {
-                continue;
+            match names.iter().position(|m| *m == n) {
+                Some(i) => out[i] = a.clone(),
+                None => {
+                    names.push(n);
+                    out.push(a.clone());
+                }
             }
-            out.push(a.clone());
         }
         out.reverse();
         out
@@ -128,11 +138,16 @@ impl Options {
         }
         let assigns = self.flag_assignments();
         if !assigns.is_empty() {
-            let esc: Vec<String> = assigns.iter().map(|a| a.replace('\\', "\\\\").replace(' ', "\\ ")).collect();
+            let esc: Vec<String> = assigns.iter().map(|a| a.replace('\\', "\\\\").replace(' ', "\\ ").replace('$', "$$$$")).collect();
             s.push_str(" -- ");
             s.push_str(&esc.join(" "));
         }
         s
+    }
+
+    /// The command-line definitions as `MAKEOVERRIDES` lists them.
+    pub fn overrides(&self) -> String {
+        self.flag_assignments().join(" ").replace('$', "$$")
     }
 
     /// The value of `MFLAGS`.
@@ -189,9 +204,13 @@ pub fn parse_env_flags_onto(base: Options, value: &str, label: &str) -> Result<O
     let mut argv = vec![String::new()];
     argv.extend(words);
     let n_evals = base.evals.len();
+    let n_assigns = base.assignments.len();
     let mut o = parse_onto(base, &argv, label)?;
     for e in o.evals.iter_mut().skip(n_evals) {
         *e = e.replace("$$", "$");
+    }
+    for a in o.assignments.iter_mut().skip(n_assigns) {
+        *a = a.replace("$$", "$");
     }
     o.files.truncate(files);
     o.dirs.truncate(dirs);
@@ -210,6 +229,7 @@ fn parse_shuffle(value: Option<&str>, argv0: &str, label: &str) -> Result<Option
         Some("") => Err(CliError::Usage(format!("{argv0}: the '--shuffle' option requires a non-empty string argument"))),
         Some("none") => Ok(None),
         Some("reverse") => Ok(Some("reverse".to_string())),
+        Some("identity") => Ok(Some("identity".to_string())),
         Some(v) => match v.parse::<i64>() {
             Ok(n) => Ok(Some(n.to_string())),
             Err(_) => Err(CliError::Plain(format!("{label}: *** invalid shuffle mode: Invalid value: '{v}'.  Stop."))),
@@ -294,7 +314,8 @@ pub fn parse_onto(base: Options, argv: &[String], label: &str) -> Result<Options
         if only_goals || a == "-" || !a.starts_with('-') {
             if is_assignment(a) {
                 o.assignments.push(a.clone());
-            } else {
+            } else if a != "-" {
+                // A lone `-` names no goal (observed on GNU make).
                 o.goals.push(a.clone());
             }
             continue;
@@ -343,7 +364,10 @@ pub fn parse_onto(base: Options, argv: &[String], label: &str) -> Result<Options
                 }
                 "question" => o.question = true,
                 "just-print" | "dry-run" | "recon" => o.dry_run = true,
-                "silent" | "quiet" => o.silent = true,
+                "silent" | "quiet" => {
+                    o.silent = true;
+                    o.no_silent = false;
+                }
                 "no-silent" => {
                     o.silent = false;
                     o.no_silent = true;
@@ -401,7 +425,7 @@ pub fn parse_onto(base: Options, argv: &[String], label: &str) -> Result<Options
                         check_debug(v, label)?;
                     }
                 }
-                "trace" => {}
+                "trace" => o.trace = true,
                 "check-symlink-times" => o.check_symlinks = true,
                 "load-average" | "max-load" => {
                     if value.is_none() && i < argv.len() && is_load_number(&argv[i]) {
@@ -450,7 +474,10 @@ pub fn parse_onto(base: Options, argv: &[String], label: &str) -> Result<Options
             }
             match c {
                 'n' => o.dry_run = true,
-                's' => o.silent = true,
+                's' => {
+                    o.silent = true;
+                    o.no_silent = false;
+                }
                 'k' => {
                     o.keep_going = true;
                     o.stop = false;

@@ -46,6 +46,10 @@ pub fn run(argv: Vec<String>) -> i32 {
     let mut mk = Make::new(opts, argv0);
     mk.level = std::env::var("MAKELEVEL").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(0);
     mk.update_want_dir();
+    // A restarted run (a makefile was remade) continues the "Entering directory" notice of the one before it.
+    if std::env::var_os("ITERUM_ENTERED").is_some() {
+        mk.entered.set(true);
+    }
     let mut status = match mk.change_directories() {
         Ok(()) => 0,
         Err(f) => report(&mk, &f),
@@ -139,7 +143,7 @@ impl Make {
     fn init_variables(&mut self) -> R<()> {
         self.vars.env_override = self.opts.env_override;
         for (k, v) in std::env::vars() {
-            if matches!(k.as_str(), "SHELL" | "MAKELEVEL" | "MAKEFLAGS" | "MFLAGS" | "GNUMAKEFLAGS") {
+            if matches!(k.as_str(), "SHELL" | "MAKELEVEL" | "MAKEFLAGS" | "MFLAGS" | "GNUMAKEFLAGS" | "ITERUM_ENTERED") {
                 continue;
             }
             self.vars.set(&k, v, Flavor::Recursive, Origin::Environment);
@@ -150,7 +154,13 @@ impl Make {
                 self.vars.set(k, (*v).to_string(), Flavor::Recursive, Origin::Default);
             }
         }
-        let argv0 = self.argv0.clone();
+        // A relative program path (one with a slash) is made absolute, from the directory make started in.
+        let mut argv0 = self.argv0.clone();
+        if argv0.contains('/') && !argv0.starts_with('/') {
+            if let Some(d) = &self.orig_cwd {
+                argv0 = format!("{}/{argv0}", d.display());
+            }
+        }
         self.set_builtin("MAKE_COMMAND", &argv0, Origin::Default);
         self.vars.set("MAKE", "$(MAKE_COMMAND)".into(), Flavor::Recursive, Origin::Default);
         self.set_builtin("MAKE_VERSION", "4.4.1", Origin::Default);
@@ -205,6 +215,12 @@ impl Make {
         self.vars.set("MAKEFLAGS", flags, Flavor::Recursive, Origin::File);
         let mflags = self.opts.mflags();
         self.vars.set("MFLAGS", mflags, Flavor::Recursive, Origin::Environment);
+        // `MAKEOVERRIDES` holds the command-line variable definitions (hidden holder: `-*-command-variables-*-`).
+        let overrides = self.opts.overrides();
+        if !overrides.is_empty() {
+            self.vars.set("-*-command-variables-*-", overrides, Flavor::Simple, Origin::Automatic);
+            self.vars.set("MAKEOVERRIDES", "$(-*-command-variables-*-)".to_string(), Flavor::Recursive, Origin::Default);
+        }
     }
 
     /// A makefile assigned `MAKEFLAGS`: read the flags it holds, then regenerate the variable from the options.
@@ -289,11 +305,39 @@ impl Make {
         }
         let missing = std::mem::take(&mut self.missing_includes);
         let mut failed = false;
+        let mut reports: Vec<String> = Vec::new();
         for (loc, name, optional) in missing {
+            let mut this_failed = false;
             if self.remakes(&name) {
-                let o = self.remake_makefile(&name)?;
+                // A failed remake reports the missing file just before the first error it prints; a failure
+                // of an optional (`-include`) makefile is ignored altogether.
+                *self.include_notice.borrow_mut() = if optional { None } else { Some(messages::include_missing(&loc, &name)) };
+                self.mute_errors.set(optional);
+                let r = self.remake_makefile(&name);
+                self.mute_errors.set(false);
+                let pending = self.include_notice.borrow_mut().take();
+                let o = match r {
+                    Ok(o) => o,
+                    Err(f) => {
+                        if optional {
+                            continue;
+                        }
+                        if let Some(m) = pending {
+                            self.err(&m);
+                        }
+                        return Err(f);
+                    }
+                };
                 if o.failed {
+                    if optional {
+                        continue;
+                    }
+                    if let Some(m) = pending {
+                        self.err(&m);
+                    }
                     failed = true;
+                    this_failed = true;
+                    reports.push(messages::failed_remake(&loc, &name));
                 } else if o.remade || std::path::Path::new(&name).exists() {
                     restart |= o.remade && std::path::Path::new(&name).exists();
                     continue;
@@ -304,17 +348,20 @@ impl Make {
                 failed = true;
                 continue;
             }
-            if optional || failed {
+            if optional || this_failed {
                 continue;
             }
             self.err(&messages::include_missing(&loc, &name));
             if self.opts.keep_going {
                 self.err(&messages::no_rule(&self.label(), &name, None, false));
-                self.err(&messages::failed_remake(&loc, &name));
+                reports.push(messages::failed_remake(&loc, &name));
                 failed = true;
             } else {
                 return Err(Fatal(messages::no_rule(&self.label(), &name, None, true)));
             }
+        }
+        for r in &reports {
+            self.err(r);
         }
         if failed {
             return Ok(true);
@@ -344,9 +391,14 @@ impl Make {
         if let Some(d) = &self.orig_cwd {
             let _ = std::env::set_current_dir(d);
         }
+        let entered = self.entered.get();
         let n: u32 = std::env::var("MAKE_RESTARTS").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
         let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
-        let err = std::process::Command::new("/proc/self/exe")
+        let mut cmd = std::process::Command::new("/proc/self/exe");
+        if entered {
+            cmd.env("ITERUM_ENTERED", "1");
+        }
+        let err = cmd
             .arg0(&self.argv0)
             .args(args)
             .env("MAKE_RESTARTS", (n + 1).to_string())
@@ -393,6 +445,9 @@ impl Make {
         for e in self.opts.evals.clone() {
             self.read_text("", &e, 1)?;
         }
+        if files.iter().filter(|f| *f == "-").count() > 1 {
+            return Err(Fatal(format!("{}: *** Makefile from standard input specified twice.  Stop.", self.label())));
+        }
         let mut missing: Vec<String> = Vec::new();
         for f in &files {
             match self.read_makefile(f) {
@@ -411,7 +466,16 @@ impl Make {
         if let Some(m) = missing.first() {
             return Err(Fatal(messages::no_rule(&self.label(), m, None, true)));
         }
-        if self.remake_makefiles()? {
+        // After a restart `-B` no longer forces makefiles to be remade (observed on GNU make), else they
+        // would restart forever.
+        let restarted = std::env::var("MAKE_RESTARTS").ok().and_then(|v| v.parse::<u32>().ok()).unwrap_or(0) > 0;
+        let always = self.opts.always_make;
+        if restarted {
+            self.opts.always_make = false;
+        }
+        let stop = self.remake_makefiles()?;
+        self.opts.always_make = always;
+        if stop {
             return Ok(2);
         }
         let goals: Vec<String> = if !self.opts.goals.is_empty() {

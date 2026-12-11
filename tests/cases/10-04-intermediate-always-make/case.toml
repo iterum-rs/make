@@ -1,0 +1,2 @@
+description = "-B rebuilds missing intermediates"
+args = ["-n", "-B", "a.o"]

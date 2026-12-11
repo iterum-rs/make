@@ -1,0 +1,2 @@
+description = "-B remakes an included makefile once, not again after the restart"
+args = ["-B"]

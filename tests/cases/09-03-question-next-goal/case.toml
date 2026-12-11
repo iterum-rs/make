@@ -1,0 +1,2 @@
+description = "-q keeps examining the goals after an out-of-date one"
+args = ["-q", "a", "nope"]

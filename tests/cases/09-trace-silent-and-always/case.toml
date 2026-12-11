@@ -1,0 +1,2 @@
+description = "--trace echoes silent lines, -B gives unknown reasons for existing targets"
+args = ["--trace", "-s", "-B", "all"]

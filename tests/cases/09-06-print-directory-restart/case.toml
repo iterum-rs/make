@@ -1,0 +1,2 @@
+description = "-w: a restart after remaking a makefile prints one Entering and one Leaving"
+args = ["-w"]

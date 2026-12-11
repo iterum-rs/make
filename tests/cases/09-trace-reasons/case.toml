@@ -1,0 +1,2 @@
+description = "--trace names the recipe line and why each target is rebuilt"
+args = ["--trace", "all"]

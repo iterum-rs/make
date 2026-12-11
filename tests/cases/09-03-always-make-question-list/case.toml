@@ -1,0 +1,2 @@
+description = "$? lists every prerequisite under -B and for phony targets"
+args = ["-B", "a.x", "p"]

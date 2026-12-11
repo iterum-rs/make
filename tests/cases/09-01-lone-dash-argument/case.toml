@@ -1,0 +1,2 @@
+description = "a lone - on the command line names no goal"
+args = ["-", "b", "-"]

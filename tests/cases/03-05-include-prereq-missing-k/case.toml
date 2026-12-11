@@ -1,0 +1,2 @@
+description = "-k: missing prerequisite of an included makefile"
+args = ["-k"]

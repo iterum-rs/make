@@ -1,0 +1,2 @@
+description = "a failing remake of an included makefile reports the missing file first"
+args = []
