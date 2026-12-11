@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 use std::time::{Duration, Instant};
 
-const GNU_MAKE: &str = "/usr/bin/make";
+const DEFAULT_ORACLE: &str = "/usr/bin/make";
 const TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Deserialize, Default)]
@@ -79,10 +79,10 @@ fn copy_dir(src: &Path, dst: &Path) -> std::io::Result<()> {
         } else {
             fs::copy(entry.path(), &to)?;
             // Keep modification times: some cases depend on them.
-            if let Ok(t) = entry.metadata().and_then(|m| m.modified()) {
-                if let Ok(f) = fs::OpenOptions::new().write(true).open(&to) {
-                    let _ = f.set_modified(t);
-                }
+            if let Ok(t) = entry.metadata().and_then(|m| m.modified())
+                && let Ok(f) = fs::OpenOptions::new().write(true).open(&to)
+            {
+                let _ = f.set_modified(t);
             }
         }
     }
@@ -216,7 +216,7 @@ fn describe_diff(gnu: &Outcome, iut: &Outcome) -> String {
     s
 }
 
-fn run_case(case_dir: &Path, name: &str, program: &Path, scratch: &Path) -> Result<(bool, String), String> {
+fn run_case(case_dir: &Path, name: &str, program: &Path, oracle: &Path, scratch: &Path) -> Result<(bool, String), String> {
     let cfg_text = fs::read_to_string(case_dir.join("case.toml")).map_err(|e| format!("case.toml: {e}"))?;
     let cfg: CaseConfig = toml::from_str(&cfg_text).map_err(|e| format!("case.toml: {e}"))?;
     let root = scratch.join(name);
@@ -226,7 +226,7 @@ fn run_case(case_dir: &Path, name: &str, program: &Path, scratch: &Path) -> Resu
     fs::create_dir_all(&bin).map_err(|e| e.to_string())?;
     let link = bin.join("make");
     std::os::unix::fs::symlink(program, &link).map_err(|e| e.to_string())?;
-    let gnu = run_one(Path::new(GNU_MAKE), "/usr/bin:/bin", &gdir, &cfg);
+    let gnu = run_one(oracle, "/usr/bin:/bin", &gdir, &cfg);
     let iut_path = format!("{}:/usr/bin:/bin", bin.display());
     let iut = run_one(&link, &iut_path, &idir, &cfg);
     let _ = fs::remove_dir_all(&root);
@@ -235,18 +235,20 @@ fn run_case(case_dir: &Path, name: &str, program: &Path, scratch: &Path) -> Resu
 
 struct Options {
     program: PathBuf,
+    oracle: PathBuf,
     filter: Option<String>,
     update: bool,
     verbose: bool,
 }
 
 fn parse_args() -> Result<Options, String> {
-    let mut o = Options { program: PathBuf::new(), filter: None, update: false, verbose: false };
+    let mut o = Options { program: PathBuf::new(), oracle: PathBuf::from(DEFAULT_ORACLE), filter: None, update: false, verbose: false };
     let mut custom = None;
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
         match a.as_str() {
             "--make-under-test" => custom = Some(it.next().ok_or("--make-under-test needs a path")?),
+            "--oracle" => o.oracle = PathBuf::from(it.next().ok_or("--oracle needs a path")?),
             "--filter" => o.filter = Some(it.next().ok_or("--filter needs a value")?),
             "--update-known-failures" => o.update = true,
             "-v" => o.verbose = true,
@@ -291,7 +293,7 @@ fn main() -> ExitCode {
     let mut failing = BTreeSet::new();
     let mut bad = Vec::new();
     for name in &names {
-        let (passed, diff) = match run_case(&cases_dir.join(name), name, &opts.program, &scratch) {
+        let (passed, diff) = match run_case(&cases_dir.join(name), name, &opts.program, &opts.oracle, &scratch) {
             Ok(r) => r,
             Err(e) => (false, format!("harness error: {e}\n")),
         };
