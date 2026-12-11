@@ -270,12 +270,12 @@ impl Make {
                 } else {
                     messages::nothing_to_be_done(&self.label(), g)
                 };
-                if !self.opts.silent {
+                if !self.opts.silent && !self.opts.question {
                     self.out(&msg);
                 }
             }
         }
-        let made = std::mem::take(&mut walk.intermediates);
+        let made = if self.opts.question { Vec::new() } else { std::mem::take(&mut walk.intermediates) };
         let gone: Vec<String> = made
             .into_iter()
             .filter(|f| {
@@ -292,7 +292,10 @@ impl Make {
                 }
             }
         }
-                Ok(status)
+                if self.opts.question && status == 0 && self.ran > 0 {
+            status = 1;
+        }
+        Ok(status)
     }
 
     fn update(&mut self, walk: &mut Walk, name: &str, needed_by: Option<&str>) -> R<Outcome> {
@@ -613,6 +616,9 @@ impl Make {
             ignore |= self.opts.ignore_errors || self.rules.ignore_all || self.rules.ignore.contains(target);
             let recursive = line.text.contains("$(MAKE)") || line.text.contains("${MAKE}");
             self.ran += 1;
+            if self.opts.question && !(force || recursive) {
+                continue;
+            }
             if !silent || self.opts.dry_run {
                 self.out(s);
             }

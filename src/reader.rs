@@ -182,7 +182,19 @@ fn first_word(s: &str) -> (&str, &str) {
 impl Make {
     /// Read a makefile from disk (appends to `MAKEFILE_LIST`).
     pub fn read_makefile(&mut self, path: &str) -> std::io::Result<R<()>> {
-        let bytes = std::fs::read(path)?;
+        let (bytes, path) = if path == "-" {
+            // GNU copies standard input to a temporary file and names that file in messages.
+            use std::io::Read;
+            let mut b = Vec::new();
+            std::io::stdin().read_to_end(&mut b)?;
+            let tag = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.subsec_nanos() ^ std::process::id());
+            (b, format!("/tmp/Gm{tag:08x}"))
+        } else {
+            (std::fs::read(path)?, path.to_string())
+        };
+        let path = path.as_str();
         self.makefiles_read.push(path.to_string());
         let text = String::from_utf8_lossy(&bytes).into_owned();
         let list = self.vars.get("MAKEFILE_LIST").map(|v| v.value.clone()).unwrap_or_default();

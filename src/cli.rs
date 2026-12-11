@@ -10,6 +10,7 @@ pub struct Options {
     /// `NAME=value` style arguments, verbatim (parsed later like makefile assignments).
     pub assignments: Vec<String>,
     pub dry_run: bool,
+    pub question: bool,
     pub silent: bool,
     pub keep_going: bool,
     pub ignore_errors: bool,
@@ -43,6 +44,7 @@ impl Options {
             (self.ignore_errors, 'i'),
             (self.keep_going, 'k'),
             (self.dry_run, 'n'),
+            (self.question, 'q'),
             (self.no_builtin_rules, 'r'),
             (self.no_builtin_vars, 'R'),
             (self.silent, 's'),
@@ -212,6 +214,7 @@ pub fn parse_onto(base: Options, argv: &[String], label: &str) -> Result<Options
                 "file" | "makefile" => need(&mut o.files)?,
                 "directory" => need(&mut o.dirs)?,
                 "include-dir" => need(&mut o.include_dirs)?,
+                "question" => o.question = true,
                 "just-print" | "dry-run" | "recon" => o.dry_run = true,
                 "silent" | "quiet" => o.silent = true,
                 "no-silent" => {
@@ -235,9 +238,11 @@ pub fn parse_onto(base: Options, argv: &[String], label: &str) -> Result<Options
                 "help" => o.help = true,
                 // TODO(milestone 2+): parallelism is accepted and ignored (serial execution is a valid schedule).
                 "jobs" => {}
-                "debug" | "old-file" | "assume-old" | "new-file" | "assume-new" | "what-if"
-                | "touch" | "question" | "print-data-base" | "load-average" | "max-load" | "trace"
-                | "check-symlink-times" | "output-sync" | "eval" | "warn-undefined-variables" | "shuffle"
+                // Accepted without effect for now (output is not interleaved by a serial build).
+                "output-sync" | "trace" | "shuffle" | "debug" => {}
+                "old-file" | "assume-old" | "new-file" | "assume-new" | "what-if"
+                | "touch" | "print-data-base" | "load-average" | "max-load"
+                | "check-symlink-times" | "eval" | "warn-undefined-variables"
                 | "jobserver-style" => {
                     return Err(CliError::Plain(messages::unsupported_option(label, &format!("--{name}"))));
                 }
@@ -294,7 +299,11 @@ pub fn parse_onto(base: Options, argv: &[String], label: &str) -> Result<Options
                     }
                     break;
                 }
-                'd' | 'p' | 'q' | 't' | 'L' | 'O' => {
+                // `-O[TYPE]` takes its argument attached; `-d` debug output is not produced yet.
+                'd' => {}
+                'O' => break,
+                'q' => o.question = true,
+                'p' | 't' | 'L' => {
                     return Err(CliError::Plain(messages::unsupported_option(label, &format!("-{c}"))));
                 }
                 _ => return Err(CliError::Usage(messages::invalid_option(&argv0, &c.to_string()))),

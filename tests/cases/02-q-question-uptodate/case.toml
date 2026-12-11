@@ -1,0 +1,2 @@
+description = "-q exits 0 silently when up to date"
+args = ["-q"]

@@ -1,0 +1,2 @@
+description = "-q exits 1 and runs nothing when work is needed"
+args = ["-q"]
