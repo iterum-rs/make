@@ -361,6 +361,10 @@ impl Make {
         self.silent_from_cli = if self.opts.silent { Some(true) } else if self.opts.no_silent { Some(false) } else { None };
         self.new_files = self.opts.what_if.iter().map(|f| reader::norm_name(f)).collect();
         self.old_files = self.opts.old_files.iter().map(|f| reader::norm_name(f)).collect();
+        // After a restart (a makefile was remade) the `-W` files no longer count as new (observed on GNU make).
+        if std::env::var("MAKE_RESTARTS").ok().and_then(|v| v.parse::<u32>().ok()).unwrap_or(0) > 0 {
+            self.new_files.clear();
+        }
         self.init_variables()?;
         self.load_builtin_rules()?;
         let explicit = !self.opts.files.is_empty();
