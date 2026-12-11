@@ -174,56 +174,54 @@ pub fn not_implemented(loc: Option<&Loc>, label: &str, what: &str) -> Fatal {
     fatal(loc, label, &format!("{what}: not implemented yet"))
 }
 
-/// Usage text as printed by GNU make 4.4.1 (observed output), after the `Usage:` line.
+/// Usage text after the `Usage:` line. Option names follow GNU make (they are the interface); the
+/// descriptions are our own words, not GNU's text: nothing parses `--help`.
 pub const USAGE_BODY: &str = r#"Options:
-  -b, -m                      Ignored for compatibility.
-  -B, --always-make           Unconditionally make all targets.
-  -C DIRECTORY, --directory=DIRECTORY
-                              Change to DIRECTORY before doing anything.
-  -d                          Print lots of debugging information.
-  --debug[=FLAGS]             Print various types of debugging information.
+  -b, -m                      Accepted and ignored.
+  -B, --always-make           Treat every target as out of date.
+  -C DIR, --directory=DIR     Change to DIR first.
+  -d                          Debug output (all categories).
+  --debug[=FLAGS]             Debug output for the given categories.
   -e, --environment-overrides
-                              Environment variables override makefiles.
-  -E STRING, --eval=STRING    Evaluate STRING as a makefile statement.
+                              Let the environment win over makefile assignments.
+  -E STRING, --eval=STRING    Parse STRING as makefile text.
   -f FILE, --file=FILE, --makefile=FILE
-                              Read FILE as a makefile.
-  -h, --help                  Print this message and exit.
-  -i, --ignore-errors         Ignore errors from recipes.
-  -I DIRECTORY, --include-dir=DIRECTORY
-                              Search DIRECTORY for included makefiles.
-  -j [N], --jobs[=N]          Allow N jobs at once; infinite jobs with no arg.
-  --jobserver-style=STYLE     Select the style of jobserver to use.
-  -k, --keep-going            Keep going when some targets can't be made.
+                              Use FILE as a makefile.
+  -h, --help                  Show this help and exit.
+  -i, --ignore-errors         Continue after failing recipe lines.
+  -I DIR, --include-dir=DIR   Look in DIR for included makefiles.
+  -j [N], --jobs[=N]          Run up to N jobs in parallel (no N: no limit).
+  --jobserver-style=STYLE     Choose the jobserver style.
+  -k, --keep-going            Build what can be built after an error.
   -l [N], --load-average[=N], --max-load[=N]
-                              Don't start multiple jobs unless load is below N.
-  -L, --check-symlink-times   Use the latest mtime between symlinks and target.
+                              Start no new parallel job while load is above N.
+  -L, --check-symlink-times   Use the newest mtime of a symlink and its target.
   -n, --just-print, --dry-run, --recon
-                              Don't actually run any recipe; just print them.
+                              Print recipes without running them.
   -o FILE, --old-file=FILE, --assume-old=FILE
-                              Consider FILE to be very old and don't remake it.
+                              Treat FILE as old; never rebuild it.
   -O[TYPE], --output-sync[=TYPE]
-                              Synchronize output of parallel jobs by TYPE.
-  -p, --print-data-base       Print make's internal database.
-  -q, --question              Run no recipe; exit status says if up to date.
-  -r, --no-builtin-rules      Disable the built-in implicit rules.
-  -R, --no-builtin-variables  Disable the built-in variable settings.
+                              Group the output of parallel jobs by TYPE.
+  -p, --print-data-base       Print rules and variables.
+  -q, --question              Run nothing; exit status tells whether all is up to date.
+  -r, --no-builtin-rules      No built-in implicit rules.
+  -R, --no-builtin-variables  No built-in variables.
   --shuffle[={SEED|random|reverse|none}]
-                              Perform shuffle of prerequisites and goals.
-  -s, --silent, --quiet       Don't echo recipes.
-  --no-silent                 Echo recipes (disable --silent mode).
+                              Change the order of prerequisites and goals.
+  -s, --silent, --quiet       Do not echo recipe lines.
+  --no-silent                 Echo recipe lines (cancels -s).
   -S, --no-keep-going, --stop
-                              Turns off -k.
-  -t, --touch                 Touch targets instead of remaking them.
-  --trace                     Print tracing information.
-  -v, --version               Print the version number of make and exit.
-  -w, --print-directory       Print the current directory.
-  --no-print-directory        Turn off -w, even if it was turned on implicitly.
+                              Cancel -k.
+  -t, --touch                 Touch targets instead of running recipes.
+  --trace                     Explain why each target is rebuilt.
+  -v, --version               Show version and exit.
+  -w, --print-directory       Print the working directory on entry and exit.
+  --no-print-directory        Cancel -w.
   -W FILE, --what-if=FILE, --new-file=FILE, --assume-new=FILE
-                              Consider FILE to be infinitely new.
-  --warn-undefined-variables  Warn when an undefined variable is referenced.
+                              Treat FILE as just modified.
+  --warn-undefined-variables  Warn on references to undefined variables.
 
-This program built for x86_64-pc-linux-gnu
-Report bugs to <bug-make@gnu.org>
+Report bugs at https://github.com/iterum-rs/make/issues
 "#;
 
 pub fn usage(prog: &str) -> String {
