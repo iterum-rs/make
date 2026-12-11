@@ -219,6 +219,15 @@ fn first_word(s: &str) -> (&str, &str) {
     }
 }
 
+/// Messages number the commands of a recipe from the first one: each is one line after the previous
+/// command, whatever blank lines, comments or continuations lie between them.
+fn numbered(prev: &[RecipeLine], loc: &Loc) -> Loc {
+    match prev.first() {
+        Some(f) => Loc { file: f.loc.file.clone(), line: f.loc.line + prev.len() },
+        None => loc.clone(),
+    }
+}
+
 impl Make {
     /// Read a makefile from disk (appends to `MAKEFILE_LIST`).
     pub fn read_makefile(&mut self, path: &str) -> std::io::Result<R<()>> {
@@ -710,7 +719,7 @@ impl Make {
             for t in rule.targets.clone() {
                 if let Some(d) = self.rules.entry(&t).dc.last_mut() {
                     if let Some(text) = &text {
-                        d.recipe.push(RecipeLine { loc: loc.clone(), text: text.clone() });
+                        d.recipe.push(RecipeLine { loc: numbered(&d.recipe, &loc), text: text.clone() });
                     }
                 }
             }
@@ -718,7 +727,7 @@ impl Make {
         }
         if let Some(i) = rule.pat {
             if let (Some(text), Some(p)) = (text, self.rules.patterns.get_mut(i)) {
-                p.recipe.push(RecipeLine { loc, text });
+                p.recipe.push(RecipeLine { loc: numbered(&p.recipe, &loc), text });
             }
             return;
         }
@@ -758,7 +767,9 @@ impl Make {
                 self.rules.entry(&t).group = group;
             }
             if let Some(text) = &text {
-                self.rules.entry(&t).recipe.push(RecipeLine { loc: loc.clone(), text: text.clone() });
+                let tg = self.rules.entry(&t);
+                let at = numbered(&tg.recipe, &loc);
+                tg.recipe.push(RecipeLine { loc: at, text: text.clone() });
             }
         }
         for m in regrouped.into_iter().rev() {
