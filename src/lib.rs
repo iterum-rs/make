@@ -171,6 +171,69 @@ impl Make {
         Ok(())
     }
 
+    /// Remake makefiles (manual 3.5): restart when one was rebuilt. Returns true when the run must stop with
+    /// status 2 because an included makefile is missing under `-k`.
+    fn remake_makefiles(&mut self) -> R<bool> {
+        let mut restart = false;
+        let read: Vec<String> = self.makefiles_read.clone();
+        for f in read {
+            if self.rules.get(&f).is_some() {
+                let o = self.remake_makefile(&f)?;
+                restart |= o.remade && !o.failed;
+            }
+        }
+        let missing = std::mem::take(&mut self.missing_includes);
+        let mut failed = false;
+        for (loc, name, optional) in missing {
+            if self.rules.get(&name).is_some() {
+                let o = self.remake_makefile(&name)?;
+                if o.failed {
+                    failed = true;
+                } else if std::path::Path::new(&name).exists() {
+                    restart |= o.remade;
+                    continue;
+                }
+            }
+            if optional || failed {
+                continue;
+            }
+            self.err(&messages::include_missing(&loc, &name));
+            if self.opts.keep_going {
+                self.err(&messages::no_rule(&self.label(), &name, None, false));
+                self.err(&messages::failed_remake(&loc, &name));
+                failed = true;
+            } else {
+                return Err(Fatal(messages::no_rule(&self.label(), &name, None, true)));
+            }
+        }
+        if failed {
+            return Ok(true);
+        }
+        if restart {
+            self.restart();
+        }
+        Ok(false)
+    }
+
+    /// Re-execute from scratch (manual 3.5), counting restarts in `MAKE_RESTARTS`.
+    fn restart(&self) -> ! {
+        use std::os::unix::process::CommandExt;
+        self.flush();
+        if let Some(d) = &self.orig_cwd {
+            let _ = std::env::set_current_dir(d);
+        }
+        let n: u32 = std::env::var("MAKE_RESTARTS").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
+        let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+        let err = std::process::Command::new("/proc/self/exe")
+            .arg0(&self.argv0)
+            .args(args)
+            .env("MAKE_RESTARTS", (n + 1).to_string())
+            .env("MAKELEVEL", self.level.to_string())
+            .exec();
+        eprintln!("{}: *** cannot restart: {err}.  Stop.", self.label());
+        std::process::exit(2);
+    }
+
     fn main_flow(&mut self) -> R<i32> {
         self.init_variables()?;
         let explicit = !self.opts.files.is_empty();
@@ -183,6 +246,19 @@ impl Make {
                 .map(|f| vec![(*f).to_string()])
                 .unwrap_or_default()
         };
+        let before_default = self.vars.get(".DEFAULT_GOAL").map(|v| v.value.clone()).unwrap_or_default();
+        let extra = self.vars.get("MAKEFILES").map(|v| v.value.clone()).unwrap_or_default();
+        let extra = self.expand(&extra)?;
+        for f in extra.split_whitespace() {
+            if std::path::Path::new(f).is_file() {
+                if let Ok(r) = self.read_makefile(f) {
+                    r?;
+                }
+            }
+        }
+        if before_default.is_empty() {
+            self.vars.remove(".DEFAULT_GOAL");
+        }
         let mut missing: Vec<String> = Vec::new();
         for f in &files {
             match self.read_makefile(f) {
@@ -194,9 +270,11 @@ impl Make {
             }
         }
         self.loc = None;
-        // TODO(milestone 2): remake makefiles (§3.5); for now a missing -f file is simply fatal.
         if let Some(m) = missing.first() {
             return Err(Fatal(messages::no_rule(&self.label(), m, None, true)));
+        }
+        if self.remake_makefiles()? {
+            return Ok(2);
         }
         let goals: Vec<String> = if !self.opts.goals.is_empty() {
             self.opts.goals.clone()

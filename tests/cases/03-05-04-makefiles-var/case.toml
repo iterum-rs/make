@@ -1,0 +1,3 @@
+description = "MAKEFILES variable"
+args = []
+env = { MAKEFILES = "b.mk zz.mk" }

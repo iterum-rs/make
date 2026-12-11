@@ -152,6 +152,12 @@ impl Make {
         }
     }
 
+    /// Bring a makefile up to date (manual 3.5); true when its recipe ran.
+    pub fn remake_makefile(&mut self, name: &str) -> R<Outcome> {
+        let mut walk = Walk::default();
+        self.update(&mut walk, name, None)
+    }
+
     /// Update every goal in turn. Returns the exit status.
     pub fn update_goals(&mut self, goals: &[String]) -> R<i32> {
         let mut walk = Walk::default();

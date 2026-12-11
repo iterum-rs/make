@@ -234,3 +234,11 @@ License MIT.\n";
 pub fn missing_endef(loc: Option<&Loc>, label: &str) -> Fatal {
     fatal(loc, label, "missing 'endef', unterminated 'define'")
 }
+
+pub fn include_missing(loc: &Loc, name: &str) -> String {
+    format!("{loc}: {name}: No such file or directory")
+}
+
+pub fn failed_remake(loc: &Loc, name: &str) -> String {
+    format!("{loc}: Failed to remake makefile '{name}'.")
+}

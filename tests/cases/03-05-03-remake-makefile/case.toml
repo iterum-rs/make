@@ -1,0 +1,3 @@
+description = "the makefile itself has a rule"
+args = ["all"]
+compare_tree = true

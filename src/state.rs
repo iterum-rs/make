@@ -38,6 +38,12 @@ pub struct Make {
     pub recipe_prefix: char,
     /// Count of command lines run (or printed under `-n`).
     pub ran: u64,
+    /// Included makefiles that could not be opened: (where, name, optional).
+    pub missing_includes: Vec<(Loc, String, bool)>,
+    /// Makefiles read so far, in order (candidates for remaking).
+    pub makefiles_read: Vec<String>,
+    /// Working directory at startup (restored before a restart).
+    pub orig_cwd: Option<std::path::PathBuf>,
 }
 
 impl Make {
@@ -58,6 +64,9 @@ impl Make {
             auto: HashMap::new(),
             recipe_prefix: '\t',
             ran: 0,
+            missing_includes: Vec::new(),
+            makefiles_read: Vec::new(),
+            orig_cwd: std::env::current_dir().ok(),
         }
     }
 

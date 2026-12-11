@@ -167,6 +167,7 @@ impl Make {
     /// Read a makefile from disk (appends to `MAKEFILE_LIST`).
     pub fn read_makefile(&mut self, path: &str) -> std::io::Result<R<()>> {
         let bytes = std::fs::read(path)?;
+        self.makefiles_read.push(path.to_string());
         let text = String::from_utf8_lossy(&bytes).into_owned();
         let list = self.vars.get("MAKEFILE_LIST").map(|v| v.value.clone()).unwrap_or_default();
         let list = if list.is_empty() { path.to_string() } else { format!("{list} {path}") };
@@ -405,8 +406,42 @@ impl Make {
                 Ok(true)
             }
             "include" | "-include" | "sinclude" => {
-                // TODO(milestone 2): include directive and remaking of makefiles.
-                self.fail(|l, lab| messages::not_implemented(l, lab, "the 'include' directive"))
+                let optional = kw != "include";
+                let names = self.expand(rest)?;
+                let here = self.loc.clone();
+                for w in words(&names) {
+                    let mut files = if w.contains(['*', '?', '[']) { crate::glob::glob(w) } else { Vec::new() };
+                    if files.is_empty() {
+                        files.push(w.to_string());
+                    }
+                    for f in files {
+                        let mut found = None;
+                        let mut candidates = vec![f.clone()];
+                        if !f.starts_with('/') {
+                            candidates.extend(self.opts.include_dirs.iter().map(|d| format!("{d}/{f}")));
+                        }
+                        for c in candidates {
+                            if std::path::Path::new(&c).is_file() {
+                                found = Some(c);
+                                break;
+                            }
+                        }
+                        match found {
+                            Some(c) => {
+                                if let Ok(r) = self.read_makefile(&c) {
+                                    r?;
+                                }
+                                self.loc = here.clone();
+                            }
+                            None => {
+                                if let Some(l) = &here {
+                                    self.missing_includes.push((l.clone(), f, optional));
+                                }
+                            }
+                        }
+                    }
+                }
+                Ok(true)
             }
             "vpath" => {
                 // TODO(milestone 2): vpath / VPATH search.
