@@ -1,0 +1,212 @@
+//! Command-line parsing (GNU getopt-like: clustered short options, `--long[=value]`, permutation).
+
+use crate::messages;
+
+#[derive(Default, Debug, Clone)]
+pub struct Options {
+    pub files: Vec<String>,
+    pub dirs: Vec<String>,
+    pub goals: Vec<String>,
+    /// `NAME=value` style arguments, verbatim (parsed later like makefile assignments).
+    pub assignments: Vec<String>,
+    pub dry_run: bool,
+    pub silent: bool,
+    pub keep_going: bool,
+    pub ignore_errors: bool,
+    pub env_override: bool,
+    pub no_builtin_rules: bool,
+    pub no_builtin_vars: bool,
+    pub always_make: bool,
+    pub print_directory: bool,
+    pub no_print_directory: bool,
+    pub version: bool,
+    pub help: bool,
+}
+
+pub enum CliError {
+    /// Message to print on stderr, followed by the usage text.
+    Usage(String),
+    /// Message to print on stderr only.
+    Plain(String),
+}
+
+impl Options {
+    /// Flag letters in the order GNU make lists them in `MAKEFLAGS`.
+    pub fn flag_letters(&self) -> String {
+        let mut s = String::new();
+        let table = [
+            (self.always_make, 'B'),
+            (self.env_override, 'e'),
+            (self.ignore_errors, 'i'),
+            (self.keep_going, 'k'),
+            (self.dry_run, 'n'),
+            (self.no_builtin_rules, 'r'),
+            (self.no_builtin_vars, 'R'),
+            (self.silent, 's'),
+            (self.print_directory, 'w'),
+        ];
+        for (on, c) in table {
+            if on {
+                s.push(c);
+            }
+        }
+        s
+    }
+}
+
+/// Whether an argument is a variable assignment (`NAME=value`, `NAME:=value`, ...).
+pub fn is_assignment(arg: &str) -> bool {
+    crate::reader::split_assignment(arg).is_some()
+}
+
+pub fn parse(argv: &[String], label: &str) -> Result<Options, CliError> {
+    let argv0 = argv.first().cloned().unwrap_or_else(|| "make".into());
+    let mut o = Options::default();
+    let mut i = 1;
+    let mut only_goals = false;
+    while i < argv.len() {
+        let a = &argv[i];
+        i += 1;
+        if only_goals || a == "-" || !a.starts_with('-') {
+            if !only_goals && is_assignment(a) {
+                o.assignments.push(a.clone());
+            } else {
+                o.goals.push(a.clone());
+            }
+            continue;
+        }
+        if a == "--" {
+            only_goals = true;
+            continue;
+        }
+        if let Some(long) = a.strip_prefix("--") {
+            let (name, value) = match long.split_once('=') {
+                Some((n, v)) => (n, Some(v.to_string())),
+                None => (long, None),
+            };
+            let mut need = |o: &mut Vec<String>| -> Result<(), CliError> {
+                let v = match value.clone() {
+                    Some(v) => v,
+                    None => {
+                        if i < argv.len() {
+                            i += 1;
+                            argv[i - 1].clone()
+                        } else {
+                            return Err(CliError::Usage(messages::long_option_needs_argument(&argv0, name)));
+                        }
+                    }
+                };
+                o.push(v);
+                Ok(())
+            };
+            match name {
+                "file" | "makefile" => need(&mut o.files)?,
+                "directory" => need(&mut o.dirs)?,
+                "just-print" | "dry-run" | "recon" => o.dry_run = true,
+                "silent" | "quiet" => o.silent = true,
+                "no-silent" => o.silent = false,
+                "keep-going" => o.keep_going = true,
+                "no-keep-going" | "stop" => o.keep_going = false,
+                "ignore-errors" => o.ignore_errors = true,
+                "environment-overrides" => o.env_override = true,
+                "no-builtin-rules" => o.no_builtin_rules = true,
+                "no-builtin-variables" => o.no_builtin_vars = true,
+                "always-make" => o.always_make = true,
+                "print-directory" => o.print_directory = true,
+                "no-print-directory" => o.no_print_directory = true,
+                "version" => o.version = true,
+                "help" => o.help = true,
+                // TODO(milestone 2+): parallelism is accepted and ignored (serial execution is a valid schedule).
+                "jobs" => {}
+                "debug" | "include-dir" | "old-file" | "assume-old" | "new-file" | "assume-new" | "what-if"
+                | "touch" | "question" | "print-data-base" | "load-average" | "max-load" | "trace"
+                | "check-symlink-times" | "output-sync" | "eval" | "warn-undefined-variables" | "shuffle"
+                | "jobserver-style" => {
+                    return Err(CliError::Plain(messages::unsupported_option(label, &format!("--{name}"))));
+                }
+                _ => return Err(CliError::Usage(messages::unrecognized_option(&argv0, a))),
+            }
+            continue;
+        }
+        // Clustered short options.
+        let chars: Vec<char> = a[1..].chars().collect();
+        let mut k = 0;
+        while k < chars.len() {
+            let c = chars[k];
+            k += 1;
+            let takes_arg = matches!(c, 'f' | 'C' | 'I' | 'o' | 'W' | 'E');
+            if takes_arg {
+                let rest: String = chars[k..].iter().collect();
+                let v = if !rest.is_empty() {
+                    rest
+                } else if i < argv.len() {
+                    i += 1;
+                    argv[i - 1].clone()
+                } else {
+                    return Err(CliError::Usage(messages::option_needs_argument(&argv0, &c.to_string())));
+                };
+                match c {
+                    'f' => o.files.push(v),
+                    'C' => o.dirs.push(v),
+                    _ => return Err(CliError::Plain(messages::unsupported_option(label, &format!("-{c}")))),
+                }
+                break;
+            }
+            match c {
+                'n' => o.dry_run = true,
+                's' => o.silent = true,
+                'k' => o.keep_going = true,
+                'S' => o.keep_going = false,
+                'i' => o.ignore_errors = true,
+                'e' => o.env_override = true,
+                'r' => o.no_builtin_rules = true,
+                'R' => o.no_builtin_vars = true,
+                'B' => o.always_make = true,
+                'w' => o.print_directory = true,
+                'v' => o.version = true,
+                'h' => o.help = true,
+                'b' | 'm' => {}
+                // `-j [N]` and `-l [N]` take an optional argument; parallelism is ignored for now (TODO).
+                'j' | 'l' => {
+                    if k >= chars.len() && i < argv.len() && argv[i].chars().all(|d| d.is_ascii_digit()) && !argv[i].is_empty() {
+                        i += 1;
+                    }
+                    break;
+                }
+                'd' | 'p' | 'q' | 't' | 'L' | 'O' => {
+                    return Err(CliError::Plain(messages::unsupported_option(label, &format!("-{c}"))));
+                }
+                _ => return Err(CliError::Usage(messages::invalid_option(&argv0, &c.to_string()))),
+            }
+        }
+    }
+    Ok(o)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn p(args: &[&str]) -> Options {
+        let v: Vec<String> = std::iter::once("make").chain(args.iter().copied()).map(String::from).collect();
+        parse(&v, "make").ok().unwrap()
+    }
+
+    #[test]
+    fn clusters_and_goals() {
+        let o = p(&["-ksf", "mk", "all", "X=1", "-n"]);
+        assert!(o.keep_going && o.silent && o.dry_run);
+        assert_eq!(o.files, vec!["mk"]);
+        assert_eq!(o.goals, vec!["all"]);
+        assert_eq!(o.assignments, vec!["X=1"]);
+        assert_eq!(o.flag_letters(), "kns");
+    }
+
+    #[test]
+    fn long_options() {
+        let o = p(&["--file=a", "--directory", "d", "--just-print"]);
+        assert_eq!(o.files, vec!["a"]);
+        assert_eq!(o.dirs, vec!["d"]);
+        assert!(o.dry_run);
+    }
+}

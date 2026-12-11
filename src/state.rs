@@ -1,0 +1,96 @@
+//! Global interpreter state shared by the reader, the expander and the executor.
+
+use std::collections::HashMap;
+use std::fmt;
+use std::io::Write;
+
+use crate::cli::Options;
+use crate::messages::{Fatal, R};
+use crate::rules::Rules;
+use crate::vars::{Flavor, Origin, VarStore};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Loc {
+    pub file: String,
+    pub line: usize,
+}
+
+impl fmt::Display for Loc {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}:{}", self.file, self.line)
+    }
+}
+
+pub struct Make {
+    pub opts: Options,
+    pub vars: VarStore,
+    pub rules: Rules,
+    /// argv[0] as given (used for `$(MAKE)` and usage errors).
+    pub argv0: String,
+    /// Program name used in messages (`make`).
+    pub prog: String,
+    pub level: u32,
+    pub loc: Option<Loc>,
+    /// Names of recursive variables being expanded (cycle detection).
+    pub expanding: Vec<String>,
+    /// Automatic variables of the recipe being run (`@`, `<`, `^`, ...).
+    pub auto: HashMap<String, String>,
+    pub recipe_prefix: char,
+    /// Count of command lines run (or printed under `-n`).
+    pub ran: u64,
+}
+
+impl Make {
+    pub fn new(opts: Options, argv0: String) -> Make {
+        let prog = std::path::Path::new(&argv0)
+            .file_name()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "make".into());
+        Make {
+            opts,
+            vars: VarStore::default(),
+            rules: Rules::default(),
+            argv0,
+            prog,
+            level: 0,
+            loc: None,
+            expanding: Vec::new(),
+            auto: HashMap::new(),
+            recipe_prefix: '\t',
+            ran: 0,
+        }
+    }
+
+    /// `make` at level 0, `make[N]` in a sub-make.
+    pub fn label(&self) -> String {
+        if self.level > 0 { format!("{}[{}]", self.prog, self.level) } else { self.prog.clone() }
+    }
+
+    pub fn out(&self, s: &str) {
+        let mut o = std::io::stdout().lock();
+        let _ = writeln!(o, "{s}");
+        let _ = o.flush();
+    }
+
+    pub fn err(&self, s: &str) {
+        let mut o = std::io::stderr().lock();
+        let _ = writeln!(o, "{s}");
+    }
+
+    pub fn flush(&self) {
+        let _ = std::io::stdout().flush();
+    }
+
+    /// Define or update a variable from the program itself (not from a makefile line).
+    pub fn set_builtin(&mut self, name: &str, value: &str, origin: Origin) {
+        self.vars.set(name, value.to_string(), Flavor::Simple, origin);
+    }
+
+    pub fn fatal_here(&self, f: impl FnOnce(Option<&Loc>, &str) -> Fatal) -> Fatal {
+        f(self.loc.as_ref(), &self.label())
+    }
+
+    pub fn fail<T>(&self, f: impl FnOnce(Option<&Loc>, &str) -> Fatal) -> R<T> {
+        Err(self.fatal_here(f))
+    }
+}
