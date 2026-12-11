@@ -1,0 +1,3 @@
+description = "-I appears in MAKEFLAGS"
+args = ["-Ia", "-s"]
+compare_tree = true

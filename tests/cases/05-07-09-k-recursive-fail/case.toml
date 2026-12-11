@@ -1,0 +1,3 @@
+description = "-k with a failing sibling and a sub-make"
+args = ["-k"]
+compare_tree = true

@@ -1,0 +1,3 @@
+description = "-n runs + and $(MAKE) lines only"
+args = ["-n"]
+compare_tree = true

@@ -19,6 +19,9 @@ pub struct Options {
     pub always_make: bool,
     pub print_directory: bool,
     pub no_print_directory: bool,
+    pub no_silent: bool,
+    /// `-I DIR` directories, in order.
+    pub include_dirs: Vec<String>,
     pub version: bool,
     pub help: bool,
 }
@@ -52,6 +55,107 @@ impl Options {
         }
         s
     }
+
+    /// Long options and `-I` words that follow the letters in `MAKEFLAGS`.
+    fn extra_words(&self) -> Vec<String> {
+        let mut v = Vec::new();
+        if self.no_print_directory {
+            v.push("--no-print-directory".to_string());
+        }
+        if self.no_silent {
+            v.push("--no-silent".to_string());
+        }
+        v.extend(self.include_dirs.iter().map(|d| format!("-I{d}")));
+        v
+    }
+
+    /// Command-line assignments as `MAKEFLAGS` lists them: the last definition of each name, newest first.
+    fn flag_assignments(&self) -> Vec<String> {
+        let name_of = |a: &String| crate::reader::split_assignment(a).map(|(l, _, _)| l.trim().to_string());
+        let mut out: Vec<String> = Vec::new();
+        for (i, a) in self.assignments.iter().enumerate() {
+            let n = name_of(a);
+            if self.assignments[i + 1..].iter().any(|b| name_of(b) == n) {
+                continue;
+            }
+            out.push(a.clone());
+        }
+        out.reverse();
+        out
+    }
+
+    /// The value of the `MAKEFLAGS` variable (and of the environment variable passed to recipes).
+    pub fn makeflags(&self) -> String {
+        let mut s = self.flag_letters();
+        for w in self.extra_words() {
+            s.push(' ');
+            s.push_str(&w);
+        }
+        let assigns = self.flag_assignments();
+        if !assigns.is_empty() {
+            let esc: Vec<String> = assigns.iter().map(|a| a.replace('\\', "\\\\").replace(' ', "\\ ")).collect();
+            s.push_str(" -- ");
+            s.push_str(&esc.join(" "));
+        }
+        s
+    }
+
+    /// The value of `MFLAGS`.
+    pub fn mflags(&self) -> String {
+        let letters = self.flag_letters();
+        let mut parts = Vec::new();
+        if !letters.is_empty() {
+            parts.push(format!("-{letters}"));
+        }
+        parts.extend(self.extra_words());
+        parts.join(" ")
+    }
+}
+
+/// Options inherited through the `MAKEFLAGS` environment variable (manual 5.7.3). A first word without a
+/// dash and without `=` is a cluster of letters; `--` introduces variable assignments.
+pub fn parse_env_flags(value: &str, label: &str) -> Options {
+    let mut words: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    let mut have = false;
+    let mut chars = value.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' if matches!(chars.peek(), Some(&n) if n == ' ' || n == '\\') => {
+                cur.push(chars.next().unwrap_or(' '));
+                have = true;
+            }
+            c if c.is_whitespace() => {
+                if have {
+                    words.push(std::mem::take(&mut cur));
+                    have = false;
+                }
+            }
+            c => {
+                cur.push(c);
+                have = true;
+            }
+        }
+    }
+    if have {
+        words.push(cur);
+    }
+    if let Some(first) = words.first_mut() {
+        if !first.starts_with('-') && !first.contains('=') {
+            first.insert(0, '-');
+        }
+    }
+    let mut argv = vec!["make".to_string()];
+    argv.extend(words);
+    match parse_onto(Options::default(), &argv, label) {
+        Ok(mut o) => {
+            o.files.clear();
+            o.dirs.clear();
+            o.goals.clear();
+            o
+        }
+        Err(_) => Options::default(),
+    }
 }
 
 /// Whether an argument is a variable assignment (`NAME=value`, `NAME:=value`, ...).
@@ -60,15 +164,20 @@ pub fn is_assignment(arg: &str) -> bool {
 }
 
 pub fn parse(argv: &[String], label: &str) -> Result<Options, CliError> {
+    parse_onto(Options::default(), argv, label)
+}
+
+/// Parse `argv` on top of options inherited from `MAKEFLAGS`.
+pub fn parse_onto(base: Options, argv: &[String], label: &str) -> Result<Options, CliError> {
     let argv0 = argv.first().cloned().unwrap_or_else(|| "make".into());
-    let mut o = Options::default();
+    let mut o = base;
     let mut i = 1;
     let mut only_goals = false;
     while i < argv.len() {
         let a = &argv[i];
         i += 1;
         if only_goals || a == "-" || !a.starts_with('-') {
-            if !only_goals && is_assignment(a) {
+            if is_assignment(a) {
                 o.assignments.push(a.clone());
             } else {
                 o.goals.push(a.clone());
@@ -102,9 +211,14 @@ pub fn parse(argv: &[String], label: &str) -> Result<Options, CliError> {
             match name {
                 "file" | "makefile" => need(&mut o.files)?,
                 "directory" => need(&mut o.dirs)?,
+                "include-dir" => need(&mut o.include_dirs)?,
                 "just-print" | "dry-run" | "recon" => o.dry_run = true,
                 "silent" | "quiet" => o.silent = true,
-                "no-silent" => o.silent = false,
+                "no-silent" => {
+                    o.silent = false;
+                    o.no_silent = true;
+                }
+                "jobserver-auth" | "jobserver-fds" => {}
                 "keep-going" => o.keep_going = true,
                 "no-keep-going" | "stop" => o.keep_going = false,
                 "ignore-errors" => o.ignore_errors = true,
@@ -118,7 +232,7 @@ pub fn parse(argv: &[String], label: &str) -> Result<Options, CliError> {
                 "help" => o.help = true,
                 // TODO(milestone 2+): parallelism is accepted and ignored (serial execution is a valid schedule).
                 "jobs" => {}
-                "debug" | "include-dir" | "old-file" | "assume-old" | "new-file" | "assume-new" | "what-if"
+                "debug" | "old-file" | "assume-old" | "new-file" | "assume-new" | "what-if"
                 | "touch" | "question" | "print-data-base" | "load-average" | "max-load" | "trace"
                 | "check-symlink-times" | "output-sync" | "eval" | "warn-undefined-variables" | "shuffle"
                 | "jobserver-style" => {
@@ -148,6 +262,7 @@ pub fn parse(argv: &[String], label: &str) -> Result<Options, CliError> {
                 match c {
                     'f' => o.files.push(v),
                     'C' => o.dirs.push(v),
+                    'I' => o.include_dirs.push(v),
                     _ => return Err(CliError::Plain(messages::unsupported_option(label, &format!("-{c}")))),
                 }
                 break;
@@ -200,6 +315,16 @@ mod tests {
         assert_eq!(o.goals, vec!["all"]);
         assert_eq!(o.assignments, vec!["X=1"]);
         assert_eq!(o.flag_letters(), "kns");
+    }
+
+    #[test]
+    fn inherited_makeflags() {
+        let o = parse_env_flags("kn --no-print-directory -Ia -- X=a\\ b V=1", "make");
+        assert!(o.keep_going && o.dry_run && o.no_print_directory);
+        assert_eq!(o.include_dirs, vec!["a"]);
+        assert_eq!(o.assignments, vec!["X=a b", "V=1"]);
+        assert_eq!(o.makeflags(), "kn --no-print-directory -Ia -- V=1 X=a\\ b");
+        assert_eq!(o.mflags(), "-kn --no-print-directory -Ia");
     }
 
     #[test]

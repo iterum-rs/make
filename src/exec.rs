@@ -100,7 +100,7 @@ impl Make {
                 let on = v.export.unwrap_or(all);
                 let valid = n.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
                     && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
-                on && (valid || v.export == Some(true)) && n.as_str() != "MAKEFLAGS" && n.as_str() != "MAKELEVEL"
+                on && (valid || v.export == Some(true)) && !matches!(n.as_str(), "MAKEFLAGS" | "MFLAGS" | "MAKELEVEL")
             })
             .map(|(n, _)| n.clone())
             .collect();
@@ -111,6 +111,8 @@ impl Make {
         }
         let flags = self.vars.get("MAKEFLAGS").map(|v| v.value.clone()).unwrap_or_default();
         env.push(("MAKEFLAGS".into(), flags));
+        let mflags = self.vars.get("MFLAGS").map(|v| v.value.clone()).unwrap_or_default();
+        env.push(("MFLAGS".into(), mflags));
         env.push(("MAKELEVEL".into(), (self.level + 1).to_string()));
         Ok(env)
     }

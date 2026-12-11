@@ -48,7 +48,11 @@ pub fn run(argv: Vec<String>) -> i32 {
     let argv0 = argv.first().cloned().unwrap_or_else(|| "make".into());
     let probe = Make::new(cli::Options::default(), argv0.clone());
     let label = probe.prog.clone();
-    let opts = match cli::parse(&argv, &label) {
+    let inherited = match std::env::var("MAKEFLAGS") {
+        Ok(v) => cli::parse_env_flags(&v, &label),
+        Err(_) => cli::Options::default(),
+    };
+    let opts = match cli::parse_onto(inherited, &argv, &label) {
         Ok(o) => o,
         Err(CliError::Usage(m)) => {
             eprintln!("{m}");
@@ -128,7 +132,6 @@ impl Make {
     fn init_variables(&mut self) -> R<()> {
         let env_origin = if self.opts.env_override { Origin::EnvironmentOverride } else { Origin::Environment };
         for (k, v) in std::env::vars() {
-            // TODO(milestone 2): parse an inherited MAKEFLAGS (recursive make); it is ignored for now.
             if matches!(k.as_str(), "SHELL" | "MAKELEVEL" | "MAKEFLAGS" | "MFLAGS") {
                 continue;
             }
@@ -151,11 +154,9 @@ impl Make {
         let cwd = cwd_string();
         self.set_builtin("CURDIR", &cwd, Origin::File);
         self.set_builtin("MAKEFILE_LIST", "", Origin::File);
-        let letters = self.opts.flag_letters();
-        let assigns: Vec<String> = self.opts.assignments.iter().rev().cloned().collect();
-        let flags = if assigns.is_empty() { letters.clone() } else { format!("{letters} -- {}", assigns.join(" ")) };
+        let flags = self.opts.makeflags();
         self.set_builtin("MAKEFLAGS", &flags, Origin::Default);
-        let mflags = if letters.is_empty() { String::new() } else { format!("-{letters}") };
+        let mflags = self.opts.mflags();
         self.set_builtin("MFLAGS", &mflags, Origin::Default);
         if !self.opts.goals.is_empty() {
             let g = self.opts.goals.join(" ");

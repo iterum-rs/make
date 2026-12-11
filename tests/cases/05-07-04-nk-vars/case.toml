@@ -1,0 +1,3 @@
+description = "-n -k and variables together"
+args = ["-nk", "V=1", "X=2"]
+compare_tree = true

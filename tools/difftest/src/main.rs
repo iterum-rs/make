@@ -99,12 +99,16 @@ fn tree_listing(root: &Path, dir: &Path, out: &mut String) {
     }
 }
 
-fn run_one(program: &Path, dir: &Path, cfg: &CaseConfig) -> Outcome {
+/// Both programs are started with `argv[0] = "make"`, so `$(MAKE)` reads `make` in both runs; `path` is the
+/// `PATH` of the run: for the program under test its first entry is a directory holding a `make` symlink to it.
+fn run_one(program: &Path, path: &str, dir: &Path, cfg: &CaseConfig) -> Outcome {
+    use std::os::unix::process::CommandExt;
     let mut cmd = Command::new(program);
-    cmd.args(&cfg.args)
+    cmd.arg0("make")
+        .args(&cfg.args)
         .current_dir(dir)
         .env_clear()
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", path)
         .env("LC_ALL", "C")
         .envs(&cfg.env)
         .stdin(Stdio::null())
@@ -216,8 +220,9 @@ fn run_case(case_dir: &Path, name: &str, program: &Path, scratch: &Path) -> Resu
     fs::create_dir_all(&bin).map_err(|e| e.to_string())?;
     let link = bin.join("make");
     std::os::unix::fs::symlink(program, &link).map_err(|e| e.to_string())?;
-    let gnu = run_one(Path::new(GNU_MAKE), &gdir, &cfg);
-    let iut = run_one(&link, &idir, &cfg);
+    let gnu = run_one(Path::new(GNU_MAKE), "/usr/bin:/bin", &gdir, &cfg);
+    let iut_path = format!("{}:/usr/bin:/bin", bin.display());
+    let iut = run_one(&link, &iut_path, &idir, &cfg);
     let _ = fs::remove_dir_all(&root);
     if gnu == iut { Ok((true, String::new())) } else { Ok((false, describe_diff(&gnu, &iut))) }
 }
