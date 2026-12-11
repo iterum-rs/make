@@ -67,6 +67,8 @@ pub struct Make {
     pub old_files: HashSet<String>,
     /// Recipe lines skipped by `-t` while running the current recipe (and blank ones).
     pub touch_skipped: u32,
+    /// The command being run has a `-` prefix: under `.POSIX` its shell does not get `-e`.
+    pub dash_prefix: bool,
     /// `--trace`: why the target whose recipe is about to run is rebuilt.
     pub trace_reason: Option<String>,
     /// `-w` was given on the command line (a makefile's `--no-print-directory` cannot cancel it).
@@ -109,6 +111,7 @@ impl Make {
             new_files: HashSet::new(),
             old_files: HashSet::new(),
             touch_skipped: 0,
+            dash_prefix: false,
             trace_reason: None,
             w_from_cli: false,
             silent_from_cli: None,

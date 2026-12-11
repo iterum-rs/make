@@ -1,0 +1,3 @@
+description = ".POSIX shell flags: a command with the - prefix runs without -e"
+args = []
+compare_tree = false

@@ -426,7 +426,10 @@ impl Make {
     /// text has nothing the shell would interpret, otherwise `SHELL .SHELLFLAGS cmd`. Also returns the program name
     /// used in "cannot execute" messages.
     fn shell_command(&mut self, cmd: &str) -> R<(Command, String)> {
-        let argv = self.shell_and_flags()?;
+        let mut argv = self.shell_and_flags()?;
+        if self.dash_prefix && argv.get(1).is_some_and(|f| f == "-ec") {
+            argv[1] = "-c".into();
+        }
         let direct = if argv == ["/bin/sh", "-c"] { direct_words(cmd) } else { None };
         let (mut c, prog);
         if let Some(ws) = direct {
@@ -1565,6 +1568,7 @@ impl Make {
                 }
                 continue;
             }
+            self.dash_prefix = ignore;
             silent |= self.opts.silent || self.rules.silent_all || self.rules.silent.contains(target);
             ignore |= self.opts.ignore_errors || self.rules.ignore_all || self.rules.ignore.contains(target);
             let recursive = if self.rules.oneshell { any_recursive } else { line.text.contains("$(MAKE)") || line.text.contains("${MAKE}") };
@@ -1588,6 +1592,7 @@ impl Make {
                 continue;
             }
             let ended = self.run_command(s).map_err(RecipeError::Fatal)?;
+            self.dash_prefix = false;
             // `-q`: a recursive (or `+`) line exiting with status 1 reports "out of date", not an error.
             if self.questioning() && (force || recursive) && matches!(ended, Ended::Code(1)) {
                 if ignore && !self.opts.silent {
