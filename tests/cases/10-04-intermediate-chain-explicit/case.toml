@@ -1,0 +1,3 @@
+description = "an existing intermediate below a missing one is rebuilt and deleted when its source is newer"
+args = ["foo.d"]
+compare_tree = true

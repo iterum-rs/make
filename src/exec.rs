@@ -152,6 +152,8 @@ pub struct Walk {
     cur: HashMap<String, String>,
     /// Ids of `&::` rules whose recipe already ran.
     dc_ran: HashSet<usize>,
+    /// A missing intermediate being checked passes on the modification time of the file that needs it.
+    inherit: HashMap<String, SystemTime>,
 }
 
 impl Walk {
@@ -872,10 +874,19 @@ impl Make {
         // Kept after the run: `.PRECIOUS` (also through the pattern of its rule) and `.NOTINTERMEDIATE`.
         let keep = not_inter || precious || impl_targets.iter().any(|t| self.rules.precious.contains(t));
         if named || secondary || (implicit_inter && !precious) {
-            let parent_mt = needed_by.and_then(|n| self.mt(walk.cur.get(n).map_or(n, |p| p.as_str())));
-            if let (None, Some(pm), false) = (own_mtime, parent_mt, self.opts.always_make) {
+            let top = needed_by.is_none() && self.default_goal_run && walk.stack.is_empty();
+            let listed = own_mtime.is_none() && ((needed_by.is_some() && (named || implicit_inter)) || (top && named)) && !secondary && !keep;
+            if listed {
+                walk.intermediates.push(name.to_string());
+            }
+            let real_parent = needed_by.and_then(|n| self.mt(walk.cur.get(n).map_or(n, |p| p.as_str())));
+            let parent_mt = real_parent.or_else(|| needed_by.and_then(|n| walk.inherit.get(n).copied()));
+            // Below a missing intermediate the file that needs it all the way up is what counts, even for a file that exists.
+            let judged = own_mtime.is_none() || ((named || self.rules.secondary.contains(name)) && real_parent.is_none() && parent_mt.is_some());
+            if let (true, Some(pm), false) = (judged, parent_mt, self.opts.always_make) {
                 let mut stale = false;
                 walk.stack.push(name.to_string());
+                walk.inherit.insert(name.to_string(), pm);
                 let prereqs = rule.prereqs.clone();
                 for p in &prereqs {
                     // A prerequisite that is missing and cannot be made does not make the intermediate stale.
@@ -891,15 +902,15 @@ impl Make {
                     stale |= o.remade || o.failed || self.mt(&walk.path_of(p)).is_some_and(|m| m > pm);
                 }
                 walk.stack.pop();
+                walk.inherit.remove(name);
                 if !stale {
+                    if listed {
+                        walk.intermediates.retain(|f| f != name);
+                    }
                     let o = Outcome::default();
                     walk.done.insert(name.to_string(), o);
                     return Ok(o);
                 }
-            }
-            let top = needed_by.is_none() && self.default_goal_run && walk.stack.is_empty();
-            if own_mtime.is_none() && ((needed_by.is_some() && (named || implicit_inter)) || (top && named)) && !secondary && !keep {
-                walk.intermediates.push(name.to_string());
             }
         }
         if self.rules.second_expansion {
@@ -1032,6 +1043,15 @@ impl Make {
                     siblings.extend(pat_sibs);
                 }
                 outcome.remade = true;
+                let parent_missing = needed_by.is_some_and(|n| {
+                    walk.stack.first().map(String::as_str) != Some(n)
+                        && (walk.inherit.contains_key(n)
+                        || walk.intermediates.iter().any(|f| f == n)
+                        || ((self.rules.secondary.contains(n) || self.rules.intermediate.contains(n)) && self.mt(walk.cur.get(n).map_or(n, |p| p.as_str())).is_none()))
+                });
+                if named && own_mtime.is_some() && parent_missing && walk.implicit.contains(name) && !secondary && !keep && !phony {
+                    walk.intermediates.push(name.to_string());
+                }
                 self.touch_skipped = 0;
                 self.set_trace_reason(phony, exists_before, &newer);
                 let sib_before: Vec<Option<SystemTime>> = siblings.iter().map(|m| mtime(m)).collect();
