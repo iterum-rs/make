@@ -1,0 +1,2 @@
+description = "8.? --warn-undefined-variables warns on undefined references"
+args = ["--warn-undefined-variables"]

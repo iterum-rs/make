@@ -1,0 +1,2 @@
+description = "5.7.3 letters and words of the flags in MAKEFLAGS"
+args = ["-n", "-w", "-s", "-k", "-i", "-e", "-r", "-R", "-B", "-S", "-L", "-t", "-W", "x", "-o", "y", "--warn-undefined-variables", "-I", "d"]

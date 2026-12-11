@@ -1,0 +1,2 @@
+description = "9.7 --shuffle=reverse reverses command-line goals"
+args = ["--shuffle=reverse", "g1", "g2", "g3", "x"]

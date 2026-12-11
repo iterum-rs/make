@@ -1,0 +1,2 @@
+description = "5.7.3 -s does not hide an explicit -w"
+args = ["-s", "-w"]

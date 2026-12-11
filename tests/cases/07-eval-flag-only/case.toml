@@ -1,0 +1,2 @@
+description = "9.7 -E without any makefile"
+args = ["-E", "all: ; @echo evalonly"]

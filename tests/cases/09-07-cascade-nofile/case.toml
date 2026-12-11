@@ -1,0 +1,3 @@
+description = "9.2 a prerequisite whose recipe leaves no file rebuilds the parent"
+args = []
+compare_tree = true

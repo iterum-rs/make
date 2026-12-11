@@ -1,0 +1,3 @@
+description = "9.7 -W / -o file handling (15)"
+args = ["--assume-new=b", "--assume-old=c", "-n"]
+compare_tree = true

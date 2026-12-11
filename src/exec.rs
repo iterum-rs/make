@@ -145,12 +145,71 @@ fn mtime(path: &str) -> Option<SystemTime> {
     std::fs::metadata(path).and_then(|m| m.modified()).ok()
 }
 
+/// `--shuffle` permutation: `reverse` or a seeded Fisher-Yates driven by a small generator.
+fn shuffle_slice<T>(v: &mut [T], mode: &str, salt: &str) {
+    if mode == "reverse" {
+        v.reverse();
+        return;
+    }
+    let mut x: u64 = mode.parse::<i64>().unwrap_or(0) as u64 ^ 0x9E37_79B9_7F4A_7C15;
+    for b in salt.bytes() {
+        x = (x ^ u64::from(b)).wrapping_mul(0x0100_0000_01B3);
+    }
+    for i in (1..v.len()).rev() {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        v.swap(i, (x % (i as u64 + 1)) as usize);
+    }
+}
+
 fn dedup(v: &[String]) -> Vec<String> {
     let mut seen = HashSet::new();
     v.iter().filter(|x| seen.insert(x.as_str().to_string())).cloned().collect()
 }
 
 impl Make {
+    /// Modification time as the walk sees it: `-W` files are far in the future, `-o` files far in the past.
+    fn mt(&self, name: &str) -> Option<SystemTime> {
+        if self.new_files.contains(name) {
+            return Some(SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1 << 33));
+        }
+        if self.old_files.contains(name) {
+            return Some(SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1));
+        }
+        mtime(name)
+    }
+
+    /// `-q` is ignored when `-t` is given.
+    fn questioning(&self) -> bool {
+        self.opts.question && !self.opts.touch
+    }
+
+    /// `-t`: announce and perform the touch of a target instead of running its recipe.
+    fn touch_file(&mut self, name: &str) {
+        self.ran += 1;
+        let silent = self.opts.silent || self.rules.silent_all || self.rules.silent.contains(name);
+        if !silent {
+            self.out(&format!("touch {name}"));
+        }
+        if !self.opts.dry_run {
+            if let Ok(f) = std::fs::OpenOptions::new().create(true).append(true).open(name) {
+                let _ = f.set_modified(SystemTime::now());
+            }
+        }
+    }
+
+    /// Order in which the prerequisites of a target are visited: `(order_only, index)`. Normal ones first
+    /// (explicit before implicit), then order-only ones; `--shuffle` permutes the whole list.
+    fn visit_order(&self, name: &str, normal: usize, n_impl: usize, order_only: usize) -> Vec<(bool, usize)> {
+        let mut v: Vec<(bool, usize)> = (n_impl..normal).chain(0..n_impl).map(|i| (false, i)).collect();
+        v.extend((0..order_only).map(|i| (true, i)));
+        if let Some(mode) = self.opts.shuffle.clone() {
+            shuffle_slice(&mut v, &mode, name);
+        }
+        v
+    }
+
     /// Environment for child processes: exported variables, expanded.
     pub fn build_env(&mut self) -> R<Vec<(String, String)>> {
         let all = self.vars.export_all;
@@ -178,7 +237,7 @@ impl Make {
                 env.push(("SHELL".into(), orig));
             }
         }
-        let flags = self.vars.get("MAKEFLAGS").map(|v| v.value.clone()).unwrap_or_default();
+        let flags = self.lookup("MAKEFLAGS")?;
         env.push(("MAKEFLAGS".into(), flags));
         let mflags = self.vars.get("MFLAGS").map(|v| v.value.clone()).unwrap_or_default();
         env.push(("MFLAGS".into(), mflags));
@@ -344,13 +403,15 @@ impl Make {
         let mut walk = Walk::default();
         self.fill_mentioned(&mut walk);
         // Makefiles are remade for real even under -n and -q (manual 9.3).
-        let (dry, question) = (self.opts.dry_run, self.opts.question);
+        let (dry, question, touch) = (self.opts.dry_run, self.opts.question, self.opts.touch);
         self.opts.dry_run = false;
         self.opts.question = false;
+        self.opts.touch = false;
         let ran = self.ran;
         let r = self.update(&mut walk, name, None);
         self.opts.dry_run = dry;
         self.opts.question = question;
+        self.opts.touch = touch;
         self.ran = ran;
         r
     }
@@ -371,7 +432,11 @@ impl Make {
         let mut walk = Walk::default();
         self.fill_mentioned(&mut walk);
         let mut status = 0;
-        for g in goals {
+        let mut goals: Vec<String> = goals.to_vec();
+        if let Some(mode) = self.opts.shuffle.clone() {
+            shuffle_slice(&mut goals, &mode, "");
+        }
+        for g in &goals {
             let before = self.ran;
             let o = self.update(&mut walk, g, None)?;
             if o.failed {
@@ -392,7 +457,7 @@ impl Make {
                 }
             }
         }
-        let made = if self.opts.question { Vec::new() } else { std::mem::take(&mut walk.intermediates) };
+        let made = if self.questioning() { Vec::new() } else { std::mem::take(&mut walk.intermediates) };
         let gone: Vec<String> = made
             .into_iter()
             .filter(|f| {
@@ -409,7 +474,7 @@ impl Make {
                 }
             }
         }
-                if self.opts.question && status == 0 && self.ran > 0 {
+                if self.questioning() && status == 0 && self.ran > 0 {
             status = 1;
         }
         Ok(status)
@@ -445,7 +510,13 @@ impl Make {
                 return Ok(Outcome { dropped: true, ..Outcome::default() });
             }
         }
-        let own_mtime = mtime(name);
+        if self.old_files.contains(name) && !self.new_files.contains(name) {
+            let o = Outcome::default();
+            walk.done.insert(name.to_string(), o);
+            return Ok(o);
+        }
+        let own_mtime = self.mt(name);
+        let real_before = mtime(name);
         let phony = self.rules.phony.contains(name);
         if self.rules.get(name).is_some_and(|t| !t.dc.is_empty()) {
             let o = self.update_double(walk, name)?;
@@ -488,12 +559,12 @@ impl Make {
                     || (!walk.mentioned.contains(name) && needed_by.is_some() && !secondary);
                 if intermediate && !self.rules.precious.contains(name) {
                     // A missing intermediate is not remade when its target is newer than its sources.
-                    if let (None, Some(pm)) = (own_mtime, needed_by.and_then(mtime)) {
+                    if let (None, Some(pm)) = (own_mtime, needed_by.and_then(|n| self.mt(n))) {
                         let mut stale = false;
                         walk.stack.push(name.to_string());
                         for p in &t.prereqs {
                             let o = self.update(walk, p, Some(name))?;
-                            stale |= o.remade || o.failed || mtime(p).is_some_and(|m| m > pm);
+                            stale |= o.remade || o.failed || self.mt(p).is_some_and(|m| m > pm);
                         }
                         walk.stack.pop();
                         if !stale {
@@ -521,9 +592,21 @@ impl Make {
         let exists_before = own_mtime.is_some();
         // Explicit prerequisites are brought up to date before the implicit rule's, but the lists
         // `$^` and `$?` keep the implicit ones first.
-        let idxs: Vec<usize> = (n_impl..rule.prereqs.len()).chain(0..n_impl).collect();
+        let visit = self.visit_order(name, rule.prereqs.len(), n_impl, rule.order_only.len());
         let (mut normal_i, mut newer_i): (Vec<usize>, Vec<usize>) = (Vec::new(), Vec::new());
-        for i in idxs {
+        let mut order_i: Vec<usize> = Vec::new();
+        for (is_order, i) in visit {
+            if is_order {
+                let resolved = self.resolve_lib(&rule.order_only[i])?;
+                rule.order_only[i] = resolved;
+                let p = &rule.order_only[i];
+                let o = self.update(walk, p, Some(name))?;
+                if !o.dropped {
+                    order_i.push(i);
+                    failed |= o.failed;
+                }
+                continue;
+            }
             let resolved = self.resolve_lib(&rule.prereqs[i])?;
             rule.prereqs[i] = resolved;
             let p = &rule.prereqs[i];
@@ -533,7 +616,7 @@ impl Make {
             }
             failed |= o.failed;
             any_remade |= o.remade;
-            let newer_file = match (mtime(p), own_mtime) {
+            let newer_file = match (self.mt(p), own_mtime) {
                 (Some(pm), Some(tm)) => pm > tm,
                 _ => false,
             };
@@ -549,19 +632,10 @@ impl Make {
         }
         normal_i.sort_unstable();
         newer_i.sort_unstable();
+        order_i.sort_unstable();
         let normal: Vec<String> = normal_i.iter().map(|&i| rule.prereqs[i].clone()).collect();
         let newer: Vec<String> = newer_i.iter().map(|&i| rule.prereqs[i].clone()).collect();
-        let mut order = Vec::new();
-        for i in 0..rule.order_only.len() {
-            let resolved = self.resolve_lib(&rule.order_only[i])?;
-            rule.order_only[i] = resolved;
-            let p = &rule.order_only[i];
-            let o = self.update(walk, p, Some(name))?;
-            if !o.dropped {
-                order.push(p.clone());
-                failed |= o.failed;
-            }
-        }
+        let mut order: Vec<String> = order_i.iter().map(|&i| rule.order_only[i].clone()).collect();
         for p in &late {
             let o = self.update(walk, p, Some(name))?;
             if o.dropped {
@@ -569,7 +643,7 @@ impl Make {
             }
             failed |= o.failed;
             any_remade |= o.remade;
-            extra_newer |= matches!((mtime(p), own_mtime), (Some(pm), Some(tm)) if pm > tm);
+            extra_newer |= matches!((self.mt(p), own_mtime), (Some(pm), Some(tm)) if pm > tm);
         }
         walk.stack.pop();
         // An order-only prerequisite that is also a normal one counts as normal.
@@ -579,7 +653,18 @@ impl Make {
             let needs = phony || !exists_before || any_remade || extra_newer || !newer.is_empty() || self.opts.always_make;
             if needs {
                 outcome.remade = true;
-                if let Err(e) = self.run_recipe(name, &rule.recipe, &normal, &newer, &order, rule.stem.as_deref()) {
+                self.touch_skipped = 0;
+                let ran = self.run_recipe(name, &rule.recipe, &normal, &newer, &order, rule.stem.as_deref());
+                if ran.is_ok() {
+                    if self.opts.touch && !phony && rule.has_recipe && (rule.recipe.is_empty() || self.touch_skipped > 0) {
+                        self.touch_file(name);
+                    }
+                    // Like GNU make, a target counts as changed only when its modification time moved.
+                    self.new_files.remove(name);
+                    let after = mtime(name);
+                    outcome.remade = phony || after.is_none() || after != real_before || (self.opts.dry_run && rule.has_recipe);
+                }
+                if let Err(e) = ran {
                     let deleted = if matches!(e, RecipeError::Failed(_)) { self.delete_on_error(name, own_mtime) } else { None };
                     if self.opts.keep_going && matches!(e, RecipeError::Failed(_)) {
                         if let RecipeError::Failed(line) = e {
@@ -719,7 +804,7 @@ impl Make {
         let rules = self.rules.get(name).map(|t| t.dc.clone()).unwrap_or_default();
         let mut outcome = Outcome::default();
         walk.stack.push(name.to_string());
-        let own = mtime(name);
+        let own = self.mt(name);
         let (early, late) = self.extra_prereqs(name)?;
         let mut extra_failed = false;
         for p in early.iter().chain(late.iter()) {
@@ -737,7 +822,7 @@ impl Make {
                 normal.push(p.clone());
                 failed |= o.failed;
                 any_remade |= o.remade;
-                let newer_file = matches!((mtime(p), own), (Some(pm), Some(tm)) if pm > tm);
+                let newer_file = matches!((self.mt(p), own), (Some(pm), Some(tm)) if pm > tm);
                 if o.remade || own.is_none() || newer_file {
                     newer.push(p.clone());
                 }
@@ -756,7 +841,12 @@ impl Make {
             let needs = phony || own.is_none() || r.prereqs.is_empty() || any_remade || !newer.is_empty() || self.opts.always_make;
             if needs && !r.recipe.is_empty() {
                 outcome.remade = true;
-                if let Err(e) = self.run_recipe(name, &r.recipe, &normal, &newer, &order, None) {
+                self.touch_skipped = 0;
+                let ran = self.run_recipe(name, &r.recipe, &normal, &newer, &order, None);
+                if ran.is_ok() && self.opts.touch && !phony && self.touch_skipped > 0 {
+                    self.touch_file(name);
+                }
+                if let Err(e) = ran {
                     if self.opts.keep_going && matches!(e, RecipeError::Failed(_)) {
                         if let RecipeError::Failed(line) = e {
                             self.err(&line);
@@ -777,6 +867,10 @@ impl Make {
     fn update_without_rule(&mut self, name: &str, needed_by: Option<&str>, own_mtime: Option<SystemTime>) -> R<Outcome> {
         if self.rules.get(".DEFAULT").is_some_and(|t| t.has_recipe) && own_mtime.is_none() {
             // TODO(milestone 2): `.DEFAULT` belongs to the implicit-rule search; this is the plain case.
+            if self.opts.touch {
+                self.touch_file(name);
+                return Ok(Outcome { remade: true, ..Outcome::default() });
+            }
             let recipe = self.rules.get(".DEFAULT").map(|t| t.recipe.clone()).unwrap_or_default();
             return match self.run_recipe(name, &recipe, &[], &[], &[], None) {
                 Ok(()) => Ok(Outcome { remade: true, ..Outcome::default() }),
@@ -908,13 +1002,20 @@ impl Make {
                 s = &s[c.len_utf8()..];
             }
             if s.trim().is_empty() {
+                if self.opts.touch {
+                    self.touch_skipped += 1;
+                }
                 continue;
             }
             silent |= self.opts.silent || self.rules.silent_all || self.rules.silent.contains(target);
             ignore |= self.opts.ignore_errors || self.rules.ignore_all || self.rules.ignore.contains(target);
             let recursive = line.text.contains("$(MAKE)") || line.text.contains("${MAKE}");
+            if self.opts.touch && !(force || recursive) {
+                self.touch_skipped += 1;
+                continue;
+            }
             self.ran += 1;
-            if self.opts.question && !(force || recursive) {
+            if self.questioning() && !(force || recursive) {
                 continue;
             }
             if !silent || self.opts.dry_run {

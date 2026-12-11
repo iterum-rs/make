@@ -146,6 +146,9 @@ pub fn not_remade(label: &str, target: &str) -> String {
 
 /// `what` is `Error N` or a signal description such as `Killed`.
 pub fn recipe_failed(label: &str, loc: &Loc, target: &str, what: &str, ignored: bool) -> String {
+    // Rules given with `-E` have no file: GNU make names them `<builtin>`.
+    let named = Loc { file: "<builtin>".to_string(), line: 0 };
+    let loc = if loc.file.is_empty() { &named } else { loc };
     if ignored {
         format!("{label}: [{loc}: {target}] {what} (ignored)")
     } else {

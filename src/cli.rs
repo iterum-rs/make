@@ -23,6 +23,19 @@ pub struct Options {
     pub print_directory: bool,
     pub no_print_directory: bool,
     pub no_silent: bool,
+    pub touch: bool,
+    pub warn_undefined: bool,
+    /// `-d` / `-L` letters (listed in `MAKEFLAGS`; debugging output and symlink times are not implemented).
+    pub debug: bool,
+    pub check_symlinks: bool,
+    /// `-E STRING` / `--eval=STRING`, in order.
+    pub evals: Vec<String>,
+    /// `--shuffle`: `reverse` or a numeric seed (`none` clears it).
+    pub shuffle: Option<String>,
+    /// `-W FILE`: files treated as infinitely new.
+    pub what_if: Vec<String>,
+    /// `-o FILE`: files treated as very old, never remade.
+    pub old_files: Vec<String>,
     /// `-I DIR` directories, in order.
     pub include_dirs: Vec<String>,
     pub version: bool,
@@ -42,15 +55,18 @@ impl Options {
         let mut s = String::new();
         let table = [
             (self.always_make, 'B'),
+            (self.debug, 'd'),
             (self.env_override, 'e'),
             (self.ignore_errors, 'i'),
             (self.keep_going, 'k'),
+            (self.check_symlinks, 'L'),
             (self.dry_run, 'n'),
             (self.question, 'q'),
             (self.no_builtin_rules, 'r'),
             (self.no_builtin_vars, 'R'),
             (self.silent, 's'),
             (self.stop, 'S'),
+            (self.touch, 't'),
             (self.print_directory, 'w'),
         ];
         for (on, c) in table {
@@ -63,15 +79,26 @@ impl Options {
 
     /// Long options and `-I` words that follow the letters in `MAKEFLAGS`.
     fn extra_words(&self) -> Vec<String> {
-        let mut v = Vec::new();
+        let mut v: Vec<String> = self.include_dirs.iter().map(|d| format!("-I{d}")).collect();
         if self.no_print_directory {
             v.push("--no-print-directory".to_string());
+        }
+        if self.warn_undefined {
+            v.push("--warn-undefined-variables".to_string());
         }
         if self.no_silent {
             v.push("--no-silent".to_string());
         }
-        v.extend(self.include_dirs.iter().map(|d| format!("-I{d}")));
+        if let Some(s) = &self.shuffle {
+            v.push(format!("--shuffle={s}"));
+        }
         v
+    }
+
+    /// The `--eval=` words, as held by the hidden variable `-*-eval-flags-*-` (`$` doubled, spaces escaped).
+    pub fn eval_flags(&self) -> String {
+        let esc = |e: &String| e.replace('\\', "\\\\").replace(' ', "\\ ").replace('$', "$$");
+        self.evals.iter().map(|e| format!("--eval={}", esc(e))).collect::<Vec<_>>().join(" ")
     }
 
     /// Command-line assignments as `MAKEFLAGS` lists them: the last definition of each name, newest first.
@@ -95,6 +122,9 @@ impl Options {
         for w in self.extra_words() {
             s.push(' ');
             s.push_str(&w);
+        }
+        if !self.evals.is_empty() {
+            s.push_str(" $(-*-eval-flags-*-)");
         }
         let assigns = self.flag_assignments();
         if !assigns.is_empty() {
@@ -158,11 +188,33 @@ pub fn parse_env_flags_onto(base: Options, value: &str, label: &str) -> Result<O
     }
     let mut argv = vec![String::new()];
     argv.extend(words);
+    let n_evals = base.evals.len();
     let mut o = parse_onto(base, &argv, label)?;
+    for e in o.evals.iter_mut().skip(n_evals) {
+        *e = e.replace("$$", "$");
+    }
     o.files.truncate(files);
     o.dirs.truncate(dirs);
     o.goals.truncate(goals);
     Ok(o)
+}
+
+/// `--shuffle[=MODE]`: `reverse`, a numeric seed, `random` (or no mode: a fresh seed) or `none`.
+fn parse_shuffle(value: Option<&str>, argv0: &str, label: &str) -> Result<Option<String>, CliError> {
+    let fresh = || {
+        let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.subsec_nanos() ^ std::process::id());
+        Some((t % 2_000_000_000).to_string())
+    };
+    match value {
+        None | Some("random") => Ok(fresh()),
+        Some("") => Err(CliError::Usage(format!("{argv0}: the '--shuffle' option requires a non-empty string argument"))),
+        Some("none") => Ok(None),
+        Some("reverse") => Ok(Some("reverse".to_string())),
+        Some(v) => match v.parse::<i64>() {
+            Ok(n) => Ok(Some(n.to_string())),
+            Err(_) => Err(CliError::Plain(format!("{label}: *** invalid shuffle mode: Invalid value: '{v}'.  Stop."))),
+        },
+    }
 }
 
 /// Whether an argument is a variable assignment (`NAME=value`, `NAME:=value`, ...).
@@ -217,6 +269,12 @@ pub fn parse_onto(base: Options, argv: &[String], label: &str) -> Result<Options
             };
             match name {
                 "file" | "makefile" => need(&mut o.files)?,
+                "eval" => need(&mut o.evals)?,
+                "what-if" | "new-file" | "assume-new" => need(&mut o.what_if)?,
+                "old-file" | "assume-old" => need(&mut o.old_files)?,
+                "touch" => o.touch = true,
+                "warn-undefined-variables" => o.warn_undefined = true,
+                "shuffle" => o.shuffle = parse_shuffle(value.as_deref(), &argv0, label)?,
                 "directory" => need(&mut o.dirs)?,
                 "include-dir" => need(&mut o.include_dirs)?,
                 "question" => o.question = true,
@@ -243,18 +301,22 @@ pub fn parse_onto(base: Options, argv: &[String], label: &str) -> Result<Options
                     o.no_builtin_rules = true;
                 }
                 "always-make" => o.always_make = true,
-                "print-directory" => o.print_directory = true,
-                "no-print-directory" => o.no_print_directory = true,
+                "print-directory" => {
+                    o.print_directory = true;
+                    o.no_print_directory = false;
+                }
+                "no-print-directory" => {
+                    o.print_directory = false;
+                    o.no_print_directory = true;
+                }
                 "version" => o.version = true,
                 "help" => o.help = true,
                 // TODO(milestone 2+): parallelism is accepted and ignored (serial execution is a valid schedule).
                 "jobs" => {}
                 // Accepted without effect for now (output is not interleaved by a serial build).
-                "output-sync" | "trace" | "shuffle" | "debug" => {}
-                "old-file" | "assume-old" | "new-file" | "assume-new" | "what-if"
-                | "touch" | "print-data-base" | "load-average" | "max-load"
-                | "check-symlink-times" | "eval" | "warn-undefined-variables"
-                | "jobserver-style" => {
+                "output-sync" | "trace" | "debug" => {}
+                "check-symlink-times" => o.check_symlinks = true,
+                "print-data-base" | "load-average" | "max-load" | "jobserver-style" => {
                     return Err(CliError::Plain(messages::unsupported_option(label, &format!("--{name}"))));
                 }
                 _ => return Err(CliError::Usage(messages::unrecognized_option(&argv0, a))),
@@ -282,6 +344,9 @@ pub fn parse_onto(base: Options, argv: &[String], label: &str) -> Result<Options
                     'f' => o.files.push(v),
                     'C' => o.dirs.push(v),
                     'I' => o.include_dirs.push(v),
+                    'E' => o.evals.push(v),
+                    'W' => o.what_if.push(v),
+                    'o' => o.old_files.push(v),
                     _ => return Err(CliError::Plain(messages::unsupported_option(label, &format!("-{c}")))),
                 }
                 break;
@@ -305,7 +370,12 @@ pub fn parse_onto(base: Options, argv: &[String], label: &str) -> Result<Options
                     o.no_builtin_rules = true;
                 }
                 'B' => o.always_make = true,
-                'w' => o.print_directory = true,
+                'w' => {
+                    o.print_directory = true;
+                    o.no_print_directory = false;
+                }
+                't' => o.touch = true,
+                'L' => o.check_symlinks = true,
                 'v' => o.version = true,
                 'h' => o.help = true,
                 'b' | 'm' => {}
@@ -317,10 +387,10 @@ pub fn parse_onto(base: Options, argv: &[String], label: &str) -> Result<Options
                     break;
                 }
                 // `-O[TYPE]` takes its argument attached; `-d` debug output is not produced yet.
-                'd' => {}
+                'd' => o.debug = true,
                 'O' => break,
                 'q' => o.question = true,
-                'p' | 't' | 'L' => {
+                'p' => {
                     return Err(CliError::Plain(messages::unsupported_option(label, &format!("-{c}"))));
                 }
                 _ => return Err(CliError::Usage(messages::invalid_option(&argv0, &c.to_string()))),
@@ -355,8 +425,8 @@ mod tests {
         assert!(o.keep_going && o.dry_run && o.no_print_directory);
         assert_eq!(o.include_dirs, vec!["a"]);
         assert_eq!(o.assignments, vec!["X=a b", "V=1"]);
-        assert_eq!(o.makeflags(), "kn --no-print-directory -Ia -- V=1 X=a\\ b");
-        assert_eq!(o.mflags(), "-kn --no-print-directory -Ia");
+        assert_eq!(o.makeflags(), "kn -Ia --no-print-directory -- V=1 X=a\\ b");
+        assert_eq!(o.mflags(), "-kn -Ia --no-print-directory");
     }
 
     #[test]

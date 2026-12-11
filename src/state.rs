@@ -1,6 +1,7 @@
 //! Global interpreter state shared by the reader, the expander and the executor.
 
-use std::collections::HashMap;
+use std::cell::Cell;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::io::Write;
 
@@ -52,6 +53,18 @@ pub struct Make {
     pub makefiles_read: Vec<String>,
     /// Working directory at startup (restored before a restart).
     pub orig_cwd: Option<std::path::PathBuf>,
+    /// An "Entering directory" notice is due before the next output (`-w`, `-C`, recursion).
+    pub want_dir: Cell<bool>,
+    /// The "Entering directory" notice was printed (so "Leaving" is due at exit).
+    pub entered: Cell<bool>,
+    /// `-W` files not yet remade: their modification time is the far future.
+    pub new_files: HashSet<String>,
+    /// `-o` files: their modification time is the far past and they are never remade.
+    pub old_files: HashSet<String>,
+    /// Recipe lines skipped by `-t` while running the current recipe (and blank ones).
+    pub touch_skipped: u32,
+    /// `-w` was given on the command line (a makefile's `--no-print-directory` cannot cancel it).
+    pub w_from_cli: bool,
 }
 
 impl Make {
@@ -79,6 +92,12 @@ impl Make {
             missing_includes: Vec::new(),
             makefiles_read: Vec::new(),
             orig_cwd: std::env::current_dir().ok(),
+            want_dir: Cell::new(false),
+            entered: Cell::new(false),
+            new_files: HashSet::new(),
+            old_files: HashSet::new(),
+            touch_skipped: 0,
+            w_from_cli: false,
         }
     }
 
@@ -87,18 +106,41 @@ impl Make {
         if self.level > 0 { format!("{}[{}]", self.prog, self.level) } else { self.prog.clone() }
     }
 
+    /// Print the pending "Entering directory" notice, once, before the first output.
+    pub fn announce(&self) {
+        if self.want_dir.get() && !self.entered.get() {
+            self.entered.set(true);
+            let cwd = std::env::current_dir().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+            let mut o = std::io::stdout().lock();
+            let _ = writeln!(o, "{}", crate::messages::entering(&self.label(), &cwd));
+            let _ = o.flush();
+        }
+    }
+
     pub fn out(&self, s: &str) {
+        self.announce();
         let mut o = std::io::stdout().lock();
         let _ = writeln!(o, "{s}");
         let _ = o.flush();
     }
 
     pub fn err(&self, s: &str) {
+        self.announce();
         let mut o = std::io::stderr().lock();
-        let _ = writeln!(o, "{s}");
+        // A message located in `-E` text has no file name: it is printed as from the program itself.
+        let rest = s.strip_prefix(':').map(|r| r.trim_start_matches(|c: char| c.is_ascii_digit())).and_then(|r| r.strip_prefix(": "));
+        match rest {
+            Some(rest) => {
+                let _ = writeln!(o, "{}: {rest}", self.label());
+            }
+            None => {
+                let _ = writeln!(o, "{s}");
+            }
+        }
     }
 
     pub fn flush(&self) {
+        self.announce();
         let _ = std::io::stdout().flush();
     }
 

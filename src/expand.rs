@@ -328,7 +328,7 @@ impl Make {
                 _ => {
                     let ch = s[i..].chars().next().unwrap_or(' ');
                     i += ch.len_utf8();
-                    let v = self.lookup(&ch.to_string())?;
+                    let v = self.lookup_ref(&ch.to_string())?;
                     out.push_str(&v);
                 }
             }
@@ -361,11 +361,31 @@ impl Make {
             let rest = &name[c + 1..];
             if let Some(eq) = rest.find('=') {
                 let (from, to) = (&rest[..eq], &rest[eq + 1..]);
-                let value = self.lookup(&name[..c])?;
+                let value = self.lookup_ref(&name[..c])?;
                 return Ok(subst_ref(from, to, &value));
             }
         }
-        self.lookup(&name)
+        self.lookup_ref(&name)
+    }
+
+    /// A variable reference written in a makefile: like `lookup`, plus the `--warn-undefined-variables` warning.
+    fn lookup_ref(&mut self, name: &str) -> R<String> {
+        if self.opts.warn_undefined
+            && self.vars.get(name).is_none()
+            && !self.auto.contains_key(name)
+            && self.auto_variant(name).is_none()
+            && !matches!(name, ".VARIABLES" | "VPATH" | "MAKE_RESTARTS" | "MAKECMDGOALS" | "SUFFIXES")
+        {
+            // `$(@D)` and friends are reported under the name of the automatic variable.
+            let mut cs = name.chars();
+            let shown = match (cs.next(), cs.next(), cs.next()) {
+                (Some(b), Some('D' | 'F'), None) if "@<^*+?%|".contains(b) => b.to_string(),
+                _ => name.to_string(),
+            };
+            let text = format!("warning: undefined variable '{shown}'");
+            self.err(&messages::warning(self.loc.as_ref(), &self.label(), &text));
+        }
+        self.lookup(name)
     }
 
     /// Value of a variable reference by (already expanded) name.
@@ -713,7 +733,13 @@ impl Make {
                 };
             }
         }
-        let Some(var) = self.vars.get(&fname) else { return Ok(String::new()) };
+        let Some(var) = self.vars.get(&fname) else {
+            if self.opts.warn_undefined {
+                let text = format!("warning: undefined variable '{fname}'");
+                self.err(&messages::warning(self.loc.as_ref(), &self.label(), &text));
+            }
+            return Ok(String::new());
+        };
         let body = var.value.clone();
         // Replace numeric variables of an enclosing call.
         let mut stash: HashMap<String, crate::vars::Var> = HashMap::new();

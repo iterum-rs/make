@@ -1,0 +1,3 @@
+description = "9.3 -t leaves phony targets alone and touches empty recipes"
+args = ["-t", "p", "e", "f", "norecipe", "missing"]
+compare_tree = true

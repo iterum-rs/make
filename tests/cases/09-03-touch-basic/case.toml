@@ -1,0 +1,3 @@
+description = "9.3 -t touches the targets that would be remade instead of running recipes"
+args = ["-t"]
+compare_tree = true

@@ -1,0 +1,2 @@
+description = "9.7 command-line variables and override with -E"
+args = ["-E", "override B=5", "-E", "C=1", "B=3", "C=4"]

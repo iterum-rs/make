@@ -1,0 +1,2 @@
+description = "9.7 invalid --shuffle value"
+args = ["--shuffle=abc"]

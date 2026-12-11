@@ -1,0 +1,2 @@
+description = "5.7.3 MAKEFLAGS += -w in the makefile prints the directory notices"
+args = []

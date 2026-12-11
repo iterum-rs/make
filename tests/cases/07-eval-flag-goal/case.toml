@@ -1,0 +1,2 @@
+description = "9.7 a rule given with -E provides the default goal"
+args = ["-E", "first: ; @echo first"]

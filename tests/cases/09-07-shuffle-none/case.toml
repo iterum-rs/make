@@ -1,0 +1,2 @@
+description = "9.7 --shuffle=none keeps the order"
+args = ["--shuffle=none", "g1", "g2", "g3"]

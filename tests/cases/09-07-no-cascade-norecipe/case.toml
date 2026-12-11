@@ -1,0 +1,3 @@
+description = "9.2 a target without recipe never counts as changed when its file exists"
+args = []
+compare_tree = true

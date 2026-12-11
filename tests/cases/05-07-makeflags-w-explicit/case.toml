@@ -1,0 +1,2 @@
+description = "5.7.3 --no-print-directory in the makefile cannot cancel a command-line -w"
+args = ["-w"]

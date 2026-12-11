@@ -1,0 +1,2 @@
+description = "9.7 --shuffle=reverse reverses prerequisites"
+args = ["--shuffle=reverse"]

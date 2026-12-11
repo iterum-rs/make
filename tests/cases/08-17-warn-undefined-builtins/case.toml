@@ -1,0 +1,2 @@
+description = "8.? built-in variables are not reported as undefined"
+args = ["--warn-undefined-variables"]

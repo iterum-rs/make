@@ -1,0 +1,2 @@
+description = "9.7 an error in -E text has no location"
+args = ["-E", "$(error boom)"]

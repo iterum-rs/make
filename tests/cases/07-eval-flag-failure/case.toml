@@ -1,0 +1,2 @@
+description = "9.7 a failing recipe from -E text"
+args = ["-E", "all: ; @false"]

@@ -1,0 +1,3 @@
+description = "9.3 -t on a target with no rule fails as usual"
+args = ["-t", "nothing"]
+compare_tree = true

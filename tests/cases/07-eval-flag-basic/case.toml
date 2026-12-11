@@ -1,0 +1,2 @@
+description = "9.7 -E evaluates text before the makefile"
+args = ["-E", "A=1", "--eval", "B=2 3"]

@@ -1,0 +1,3 @@
+description = "9.2 a prerequisite remade without changing its mtime does not rebuild the parent"
+args = []
+compare_tree = true

@@ -1,0 +1,2 @@
+description = "9.7 -E rule redefinition and recipe failure name"
+args = ["-E", "all: ; @false", "-E", "all: ; @echo twice"]

@@ -45,31 +45,19 @@ pub fn run(argv: Vec<String>) -> i32 {
     }
     let mut mk = Make::new(opts, argv0);
     mk.level = std::env::var("MAKELEVEL").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(0);
-    let show_dir = (mk.opts.print_directory || !mk.opts.dirs.is_empty() || mk.level > 0)
-        && !mk.opts.no_print_directory
-        && !mk.opts.silent;
-    let mut entered = false;
+    mk.update_want_dir();
     let mut status = match mk.change_directories() {
         Ok(()) => 0,
-        Err(f) => {
-            if show_dir {
-                announce_entering(&mk);
-                entered = true;
-            }
-            report(&mk, &f)
-        }
+        Err(f) => report(&mk, &f),
     };
     if status == 0 {
-        if show_dir {
-            announce_entering(&mk);
-            entered = true;
-        }
         status = match mk.main_flow() {
             Ok(s) => s,
             Err(f) => report(&mk, &f),
         };
     }
-    if entered {
+    mk.announce();
+    if mk.entered.get() {
         let cwd = cwd_string();
         mk.out(&messages::leaving(&mk.label(), &cwd));
     }
@@ -91,10 +79,6 @@ fn cwd_string() -> String {
     std::env::current_dir().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
-fn announce_entering(mk: &Make) {
-    mk.out(&messages::entering(&mk.label(), &cwd_string()));
-}
-
 fn report(mk: &Make, f: &Fatal) -> i32 {
     mk.flush();
     mk.err(&f.0);
@@ -102,6 +86,14 @@ fn report(mk: &Make, f: &Fatal) -> i32 {
 }
 
 impl Make {
+    /// Whether an "Entering directory" notice is due: `-w` always asks for it, `-C` and sub-makes unless
+    /// `-s`; `--no-print-directory` cancels all of them.
+    pub fn update_want_dir(&self) {
+        let o = &self.opts;
+        let implicit = (!o.dirs.is_empty() || self.level > 0) && !o.silent;
+        self.want_dir.set((o.print_directory || implicit) && !o.no_print_directory);
+    }
+
     fn change_directories(&mut self) -> R<()> {
         for d in self.opts.dirs.clone() {
             if std::env::set_current_dir(&d).is_err() {
@@ -149,13 +141,15 @@ impl Make {
             dirs.extend(["/usr/local/include".to_string(), "/usr/include".to_string()]);
         }
         self.set_builtin(".INCLUDE_DIRS", &dirs.join(" "), Origin::Default);
-        self.vars.set(".LIBPATTERNS", "lib%.so lib%.a".into(), Flavor::Recursive, Origin::Default);
+        if !self.opts.no_builtin_vars {
+            self.vars.set(".LIBPATTERNS", "lib%.so lib%.a".into(), Flavor::Recursive, Origin::Default);
+        }
         if std::env::var_os("MAKEFILES").is_none() {
             self.set_builtin("MAKEFILES", "", Origin::Default);
         }
         if std::env::var_os("GNUMAKEFLAGS").is_some() {
             self.set_builtin("GNUMAKEFLAGS", "", Origin::Override);
-        } else {
+        } else if !self.opts.no_builtin_vars {
             self.set_builtin("GNUMAKEFLAGS", "", Origin::Default);
         }
         let shell_origin = if std::env::var_os("SHELL").is_some() { Origin::File } else { Origin::Default };
@@ -166,10 +160,7 @@ impl Make {
         let cwd = cwd_string();
         self.set_builtin("CURDIR", &cwd, Origin::File);
         self.set_builtin("MAKEFILE_LIST", "", Origin::File);
-        let flags = self.opts.makeflags();
-        self.vars.set("MAKEFLAGS", flags, Flavor::Recursive, Origin::File);
-        let mflags = self.opts.mflags();
-        self.vars.set("MFLAGS", mflags, Flavor::Recursive, Origin::Environment);
+        self.set_flag_variables();
         self.set_builtin(".DEFAULT_GOAL", "", Origin::File);
         if !self.opts.goals.is_empty() {
             let g = self.opts.goals.join(" ");
@@ -186,14 +177,32 @@ impl Make {
         Ok(())
     }
 
+    /// (Re)define `MAKEFLAGS`, `MFLAGS` and the hidden holder of the `--eval` words from the options.
+    fn set_flag_variables(&mut self) {
+        let eval_flags = self.opts.eval_flags();
+        self.vars.set("-*-eval-flags-*-", eval_flags, Flavor::Simple, Origin::File);
+        let flags = self.opts.makeflags();
+        self.vars.set("MAKEFLAGS", flags, Flavor::Recursive, Origin::File);
+        let mflags = self.opts.mflags();
+        self.vars.set("MFLAGS", mflags, Flavor::Recursive, Origin::Environment);
+    }
+
     /// A makefile assigned `MAKEFLAGS`: read the flags it holds, then regenerate the variable from the options.
     pub fn apply_makeflags(&mut self) -> R<()> {
         let value = self.lookup("MAKEFLAGS")?;
         let label = self.label();
         let kept = self.opts.assignments.len();
         let (rules_before, vars_before) = (self.opts.no_builtin_rules, self.opts.no_builtin_vars);
-        if let Ok(mut o) = cli::parse_env_flags_onto(self.opts.clone(), &value, &label) {
+        // The value lists every flag again, `--eval` and `-I` words included.
+        let mut base = self.opts.clone();
+        base.evals.clear();
+        base.include_dirs.clear();
+        if let Ok(mut o) = cli::parse_env_flags_onto(base, &value, &label) {
             let new: Vec<String> = o.assignments.split_off(kept);
+            if self.w_from_cli {
+                o.print_directory = true;
+                o.no_print_directory = false;
+            }
             self.opts = o;
             for a in new {
                 if let Some((lhs, op, rhs)) = reader::split_assignment(&a) {
@@ -213,10 +222,8 @@ impl Make {
                 }
             }
         }
-        let flags = self.opts.makeflags();
-        self.vars.set("MAKEFLAGS", flags, Flavor::Recursive, Origin::File);
-        let mflags = self.opts.mflags();
-        self.vars.set("MFLAGS", mflags, Flavor::Recursive, Origin::Environment);
+        self.set_flag_variables();
+        self.update_want_dir();
         Ok(())
     }
 
@@ -325,6 +332,9 @@ impl Make {
     }
 
     fn main_flow(&mut self) -> R<i32> {
+        self.w_from_cli = self.opts.print_directory;
+        self.new_files = self.opts.what_if.iter().map(|f| reader::norm_name(f)).collect();
+        self.old_files = self.opts.old_files.iter().map(|f| reader::norm_name(f)).collect();
         self.init_variables()?;
         self.load_builtin_rules()?;
         let explicit = !self.opts.files.is_empty();
@@ -350,6 +360,9 @@ impl Make {
         if before_default.is_empty() {
             self.set_builtin(".DEFAULT_GOAL", "", Origin::File);
         }
+        for e in self.opts.evals.clone() {
+            self.read_text("", &e, 1)?;
+        }
         let mut missing: Vec<String> = Vec::new();
         for f in &files {
             match self.read_makefile(f) {
@@ -361,6 +374,10 @@ impl Make {
             }
         }
         self.loc = None;
+        if self.opts.warn_undefined && self.opts.no_builtin_vars && self.vars.get("GNUMAKEFLAGS").is_none() {
+            // Observed: with `-R` GNU make itself looks `GNUMAKEFLAGS` up once the makefiles are read.
+            self.err(&messages::warning(None, &self.label(), "warning: undefined variable 'GNUMAKEFLAGS'"));
+        }
         if let Some(m) = missing.first() {
             return Err(Fatal(messages::no_rule(&self.label(), m, None, true)));
         }

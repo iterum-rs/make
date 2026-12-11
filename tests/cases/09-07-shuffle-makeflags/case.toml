@@ -1,0 +1,2 @@
+description = "9.7 --shuffle=reverse is listed in MAKEFLAGS"
+args = ["--shuffle=reverse", "-n"]

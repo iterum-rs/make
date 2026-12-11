@@ -1,0 +1,3 @@
+description = "9.3 -t -n prints touch lines without touching"
+args = ["-t", "-n"]
+compare_tree = true

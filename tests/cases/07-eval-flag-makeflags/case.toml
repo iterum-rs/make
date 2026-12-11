@@ -1,0 +1,2 @@
+description = "9.7 -E keeps the text in MAKEFLAGS"
+args = ["-E", "X=$(Y) a"]

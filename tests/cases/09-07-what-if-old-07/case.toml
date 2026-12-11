@@ -1,0 +1,3 @@
+description = "9.7 -W / -o file handling (7)"
+args = ["-W", "b", "-o", "a"]
+compare_tree = true
