@@ -597,7 +597,15 @@ impl Make {
     }
 
     /// `.NOTINTERMEDIATE` clashes, reported once the makefiles are read.
-    pub fn check_not_intermediate(&self) -> R<()> {
+    pub fn check_not_intermediate(&mut self) -> R<()> {
+        // A bare `.SECONDARY` / `.NOTINTERMEDIATE` means "all files" only when no other line of that
+        // special target names files.
+        if !self.rules.secondary.is_empty() {
+            self.rules.secondary_all = false;
+        }
+        if !self.rules.notintermediate.is_empty() {
+            self.rules.notintermediate_all = false;
+        }
         if self.rules.notintermediate_all && self.rules.secondary_all {
             return Err(messages::not_intermediate_secondary(&self.label()));
         }
@@ -799,7 +807,7 @@ impl Make {
         let rule = match (explicit, chosen) {
             (None, None) if !phony => {
                 // A missing file named in `.INTERMEDIATE` or `.SECONDARY` needs no rule while its target exists.
-                let named = self.rules.intermediate.contains(name) || self.rules.secondary.contains(name);
+                let named = self.rules.intermediate.contains(name) || self.rules.secondary.contains(name) || self.rules.secondary_all;
                 let parent_exists = needed_by.is_some_and(|n| self.mt(walk.cur.get(n).map_or(n, |p| p.as_str())).is_some());
                 if named && own_mtime.is_none() && parent_exists && !self.opts.always_make {
                     let o = Outcome::default();
@@ -856,7 +864,7 @@ impl Make {
         let not_inter = self.rules.notintermediate_all
             || self.rules.notintermediate.contains(name)
             || impl_targets.iter().any(|t| self.rules.notintermediate.contains(t));
-        let secondary = self.rules.secondary_all || self.rules.secondary.contains(name);
+        let secondary = (self.rules.secondary_all && !self.rules.notintermediate.contains(name)) || self.rules.secondary.contains(name);
         let named = self.rules.intermediate.contains(name);
         let implicit_inter = !not_inter && walk.implicit.contains(name) && !walk.mentioned.contains(name) && needed_by.is_some();
         let precious = self.rules.precious.contains(name);
