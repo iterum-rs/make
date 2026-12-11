@@ -831,6 +831,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn dot_slash_names() {
+        assert_eq!(norm_name("./a"), "a");
+        assert_eq!(norm_name(".//./b/c"), "b/c");
+        assert_eq!(norm_name("./"), "./");
+        assert_eq!(norm_name("./.."), "..");
+        assert_eq!(norm_name("d/./a"), "d/./a");
+    }
+
+    #[test]
     fn assignment_split() {
         assert_eq!(split_assignment("a = b"), Some(("a ", AssignOp::Recursive, " b")));
         assert_eq!(split_assignment("a:=b"), Some(("a", AssignOp::Simple, "b")));
