@@ -537,6 +537,10 @@ impl Make {
             "word" => {
                 let n = a[0].trim();
                 let Ok(k) = n.parse::<i64>() else {
+                    if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) {
+                        let shown = format!("{n}' out of range");
+                        return self.fail(|l, lab| messages::invalid_arg_raw(l, lab, "first", "word", &shown));
+                    }
                     return self.fail(|l, lab| messages::invalid_arg(l, lab, "first", "word", n));
                 };
                 if k <= 0 {

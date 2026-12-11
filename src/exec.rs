@@ -803,7 +803,23 @@ impl Make {
             self.loc = Some(line.loc.clone());
             expanded_lines.push(self.expand(&line.text).map_err(RecipeError::Fatal)?);
         }
+        // A newline produced by expansion (not escaped by a backslash) starts a new command line,
+        // with its own `@`, `-` and `+` prefixes.
+        let mut pieces: Vec<(&RecipeLine, String)> = Vec::new();
         for (line, expanded) in recipe.iter().zip(&expanded_lines) {
+            let mut cur = String::new();
+            let mut prev = ' ';
+            for ch in expanded.chars() {
+                if ch == '\n' && prev != '\\' {
+                    pieces.push((line, std::mem::take(&mut cur)));
+                } else {
+                    cur.push(ch);
+                }
+                prev = ch;
+            }
+            pieces.push((line, cur));
+        }
+        for (line, expanded) in pieces.iter().map(|(l, e)| (*l, e)) {
             self.loc = Some(line.loc.clone());
             let mut s = expanded.trim_start();
             let (mut silent, mut ignore, mut force) = (false, false, false);

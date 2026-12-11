@@ -76,6 +76,11 @@ pub fn invalid_arg(loc: Option<&Loc>, label: &str, which: &str, func: &str, valu
     fatal(loc, label, &format!("invalid {which} argument to '{func}' function: {shown}"))
 }
 
+/// Like `invalid_arg` but `tail` is printed as `'tail` (the caller supplies the closing quote and suffix).
+pub fn invalid_arg_raw(loc: Option<&Loc>, label: &str, which: &str, func: &str, tail: &str) -> Fatal {
+    fatal(loc, label, &format!("invalid {which} argument to '{func}' function: '{tail}"))
+}
+
 pub fn non_numeric(loc: Option<&Loc>, label: &str, which: &str, func: &str, value: &str) -> Fatal {
     let shown = if value.is_empty() { "empty value".to_string() } else { format!("'{value}'") };
     fatal(loc, label, &format!("non-numeric {which} argument to '{func}' function: {shown}"))

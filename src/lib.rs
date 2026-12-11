@@ -142,7 +142,12 @@ impl Make {
                 dirs.push(d.to_string());
             }
         }
-        dirs.extend(["/usr/local/include".to_string(), "/usr/include".to_string()]);
+        if self.opts.include_dirs.iter().any(|d| d == "-") {
+            // Observed: `-I-` empties the list, defaults included.
+            dirs.clear();
+        } else {
+            dirs.extend(["/usr/local/include".to_string(), "/usr/include".to_string()]);
+        }
         self.set_builtin(".INCLUDE_DIRS", &dirs.join(" "), Origin::Default);
         self.vars.set(".LIBPATTERNS", "lib%.so lib%.a".into(), Flavor::Recursive, Origin::Default);
         if std::env::var_os("MAKEFILES").is_none() {

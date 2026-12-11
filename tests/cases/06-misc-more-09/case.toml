@@ -1,0 +1,2 @@
+description = "multi-line recipe expansion, -I-, word range (9)"
+args = ["-I", "/tmp", "-I-"]
