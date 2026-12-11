@@ -578,6 +578,18 @@ impl Make {
     pub fn update_goals(&mut self, goals: &[String]) -> R<i32> {
         let mut walk = Walk::default();
         self.fill_mentioned(&mut walk);
+        if self.rules.notintermediate_all && self.rules.secondary_all {
+            return Err(messages::not_intermediate_secondary(&self.label()));
+        }
+        let mut ni: Vec<&String> = self.rules.notintermediate.iter().collect();
+        ni.sort();
+        for f in ni {
+            for (set, what) in [(&self.rules.intermediate, ".INTERMEDIATE"), (&self.rules.secondary, ".SECONDARY")] {
+                if set.contains(f) {
+                    return Err(messages::both_not_intermediate(&self.label(), f, what));
+                }
+            }
+        }
         let mut status = 0;
         let mut question_hit = false;
         let mut goals: Vec<String> = goals.to_vec();
@@ -748,8 +760,10 @@ impl Make {
         let mut n_impl = 0usize;
         // Other targets of the chosen pattern rule: its recipe makes them too.
         let mut pat_sibs: Vec<String> = Vec::new();
+        let mut impl_targets: Vec<String> = Vec::new();
         if let Some(c) = &chosen {
             let pr = &self.rules.patterns[c.rule];
+            impl_targets = pr.targets.clone();
             if pr.targets.len() > 1 && pr.suffix.is_none() {
                 for tp in &pr.targets {
                     let n = tp.replacen('%', &c.stem, 1);
@@ -816,10 +830,16 @@ impl Make {
         }
         // A missing intermediate (named in `.INTERMEDIATE` or `.SECONDARY`, or made by an implicit rule without
         // being mentioned) is not remade when its target is newer than its sources.
+        // `.NOTINTERMEDIATE` (for everything, the file, or the pattern of the rule that makes it) wins.
+        let not_inter = self.rules.notintermediate_all
+            || self.rules.notintermediate.contains(name)
+            || impl_targets.iter().any(|t| self.rules.notintermediate.contains(t));
         let secondary = self.rules.secondary_all || self.rules.secondary.contains(name);
         let named = self.rules.intermediate.contains(name);
-        let implicit_inter = walk.implicit.contains(name) && !walk.mentioned.contains(name) && needed_by.is_some();
+        let implicit_inter = !not_inter && walk.implicit.contains(name) && !walk.mentioned.contains(name) && needed_by.is_some();
         let precious = self.rules.precious.contains(name);
+        // Kept after the run: `.PRECIOUS` (also through the pattern of its rule) and `.NOTINTERMEDIATE`.
+        let keep = not_inter || precious || impl_targets.iter().any(|t| self.rules.precious.contains(t));
         if named || secondary || (implicit_inter && !precious) {
             let parent_mt = needed_by.and_then(|n| self.mt(walk.cur.get(n).map_or(n, |p| p.as_str())));
             if let (None, Some(pm), false) = (own_mtime, parent_mt, self.opts.always_make) {
@@ -846,7 +866,7 @@ impl Make {
                     return Ok(o);
                 }
             }
-            if own_mtime.is_none() && needed_by.is_some() && (named || (implicit_inter && !secondary)) && !precious {
+            if own_mtime.is_none() && needed_by.is_some() && (named || (implicit_inter && !secondary)) && !keep {
                 walk.intermediates.push(name.to_string());
             }
         }

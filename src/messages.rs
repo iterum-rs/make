@@ -110,6 +110,14 @@ pub fn group_needs_recipe(loc: Option<&Loc>, label: &str) -> Fatal {
     fatal(loc, label, "grouped targets must provide a recipe")
 }
 
+pub fn both_not_intermediate(label: &str, file: &str, other: &str) -> Fatal {
+    fatal(None, label, &format!("{file} cannot be both .NOTINTERMEDIATE and {other}"))
+}
+
+pub fn not_intermediate_secondary(label: &str) -> Fatal {
+    fatal(None, label, ".NOTINTERMEDIATE and .SECONDARY are mutually exclusive")
+}
+
 pub fn no_such_file(label: &str, path: &str) -> String {
     format!("{label}: {path}: No such file or directory")
 }

@@ -1,0 +1,3 @@
+description = "10.4 10-04-notinter-pattern-intermediate"
+args = ["all"]
+compare_tree = true

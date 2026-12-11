@@ -973,14 +973,19 @@ impl Make {
                 }
                 // Accepted without effect: nothing here depends on them yet.
                 ".ONESHELL" => self.rules.oneshell = true,
+                ".NOTINTERMEDIATE" => {
+                    if normal.is_empty() {
+                        self.rules.notintermediate_all = true;
+                    }
+                    self.rules.notintermediate.extend(normal.iter().cloned());
+                }
                 ".NOTPARALLEL" => {
                     if normal.is_empty() {
                         self.rules.notparallel_all = true;
                     }
                     self.rules.notparallel.extend(normal.iter().cloned());
                 }
-                ".NOTINTERMEDIATE"
-                | ".POSIX" | ".EXPORT_ALL_VARIABLES"
+                ".POSIX" | ".EXPORT_ALL_VARIABLES"
                 | ".LOW_RESOLUTION_TIME" => {
                     if t == ".EXPORT_ALL_VARIABLES" {
                         self.vars.export_all = true;

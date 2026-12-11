@@ -90,6 +90,9 @@ pub struct Rules {
     pub intermediate: HashSet<String>,
     pub secondary: HashSet<String>,
     pub secondary_all: bool,
+    /// Files and target patterns named by `.NOTINTERMEDIATE` (all files when `notintermediate_all`).
+    pub notintermediate: HashSet<String>,
+    pub notintermediate_all: bool,
     /// Files named as prerequisites of special targets (`.PRECIOUS`, `.SILENT`, ...).
     pub special_mentions: HashSet<String>,
     pub delete_on_error: bool,
