@@ -711,8 +711,11 @@ impl Make {
         let idx = self.rules.patterns.len() - 1;
         ctx.rule = Some(RuleCtx { targets: Vec::new(), id, pat: Some(idx), double: false });
         if let Some(text) = inline {
-            if !text.is_empty() {
-                let loc = self.loc.clone().unwrap_or(Loc { file: String::new(), line: 0 });
+            let loc = self.loc.clone().unwrap_or(Loc { file: String::new(), line: 0 });
+            if text.is_empty() {
+                // `%.x: ;` is a rule with an empty recipe, unlike `%.x:` which cancels the rule.
+                self.rules.patterns[idx].recipe.push(RecipeLine { loc, text });
+            } else {
                 self.add_recipe_line(ctx, loc, Some(text));
             }
         }
@@ -809,7 +812,7 @@ impl Make {
             return Ok(());
         }
         if static_pat.is_none() && targets.iter().any(|t| t.contains('%')) {
-            let rule = PatRule { targets, prereqs: normal, order_only: order, ..PatRule::default() };
+            let rule = PatRule { targets, prereqs: normal, order_only: order, terminal: double, ..PatRule::default() };
             return self.start_pattern(ctx, rule, inline);
         }
         if static_pat.is_none() && targets.len() == 1 && normal.is_empty() && order.is_empty() {
@@ -830,7 +833,11 @@ impl Make {
                 };
                 let sub = |w: &String| w.replacen('%', &stem, 1);
                 let (n2, o2): (Vec<String>, Vec<String>) = (normal.iter().map(sub).collect(), order.iter().map(sub).collect());
+                if self.rules.get(t).is_some_and(|tg| !tg.dc.is_empty()) {
+                    return self.fail(|l, lab| messages::mixed_colons(l, lab, t));
+                }
                 let tg = self.rules.entry(t);
+                tg.single = true;
                 tg.prereqs.extend(n2);
                 tg.order_only.extend(o2);
                 tg.stem = Some(stem);
@@ -886,7 +893,11 @@ impl Make {
                     }
                 }
                 _ => {
+                    if self.rules.get(t).is_some_and(|tg| if double { tg.single } else { !tg.dc.is_empty() }) {
+                        return self.fail(|l, lab| messages::mixed_colons(l, lab, t));
+                    }
                     let tg = self.rules.entry(t);
+                    tg.single |= !double;
                     if double {
                         tg.dc.push(DcRule { prereqs: normal.clone(), order_only: order.clone(), recipe: Vec::new() });
                     } else {

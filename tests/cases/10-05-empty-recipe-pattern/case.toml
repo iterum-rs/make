@@ -1,0 +1,2 @@
+description = "pattern rule with ; is a real rule, a later bare one cancels it"
+args = []

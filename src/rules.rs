@@ -26,6 +26,8 @@ pub struct Target {
     pub stem: Option<String>,
     /// Double-colon rules, each independent.
     pub dc: Vec<DcRule>,
+    /// A single-colon rule line named this target.
+    pub single: bool,
     /// Target-specific variables, in definition order.
     pub vars: Vec<TVar>,
 }
@@ -61,6 +63,8 @@ pub struct PatRule {
     pub suffix: Option<(String, String)>,
     /// Built into the program (dropped when `-r` is turned on from a makefile).
     pub builtin: bool,
+    /// Defined with `::`: prerequisites must exist or be mentioned, never chained through other rules.
+    pub terminal: bool,
 }
 
 #[derive(Default)]

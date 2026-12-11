@@ -185,6 +185,10 @@ pub fn unsupported_option(label: &str, opt: &str) -> String {
     format!("{label}: option '{opt}' is not implemented yet")
 }
 
+pub fn mixed_colons(loc: Option<&Loc>, label: &str, target: &str) -> Fatal {
+    fatal(loc, label, &format!("target file '{target}' has both : and :: entries"))
+}
+
 pub fn not_implemented(loc: Option<&Loc>, label: &str, what: &str) -> Fatal {
     fatal(loc, label, &format!("{what}: not implemented yet"))
 }

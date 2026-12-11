@@ -1,0 +1,2 @@
+description = "a target with both :: and : rules is a fatal error"
+args = []
