@@ -1,0 +1,2 @@
+$(info [$(addsuffix .c)])
+all:;@:

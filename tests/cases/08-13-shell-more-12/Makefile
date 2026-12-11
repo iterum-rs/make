@@ -1,0 +1,2 @@
+$(info [$(shell cat)])
+all: ; @:

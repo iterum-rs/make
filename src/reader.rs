@@ -259,7 +259,7 @@ impl Make {
             self.process_line(&mut ctx, &logical, &mut src, file, first_line)?;
         }
         if !ctx.conds.is_empty() {
-            self.loc = Some(Loc { file: file.to_string(), line: first_line + total });
+            self.loc = Some(Loc { file: file.to_string(), line: first_line + text.matches('\n').count() });
             return self.fail(messages::missing_endif);
         }
         Ok(())
@@ -567,13 +567,21 @@ impl Make {
         match kw {
             "ifdef" | "ifndef" => {
                 let name = self.expand(rest)?;
+                if words(&name).len() > 1 {
+                    return self.fail(messages::invalid_conditional);
+                }
                 let defined = self.vars.get(name.trim()).is_some_and(|v| !v.value.is_empty());
                 Ok(defined == (kw == "ifdef"))
             }
             _ => {
-                let Some((a, b)) = split_eq_args(rest) else {
+                let Some((a, b, extra)) = split_eq_args(rest) else {
                     return self.fail(messages::invalid_conditional);
                 };
+                if extra {
+                    if let Some(l) = &self.loc {
+                        self.err(&messages::extraneous_text(l, kw));
+                    }
+                }
                 let (a, b) = (self.expand(&a)?, self.expand(&b)?);
                 Ok((a == b) == (kw == "ifeq"))
             }
@@ -904,13 +912,12 @@ impl Make {
 }
 
 /// Parse the arguments of `ifeq`/`ifneq`: `(a,b)` or `"a" "b"` (quotes may be mixed).
-pub fn split_eq_args(s: &str) -> Option<(String, String)> {
+/// Returns both sides and whether text follows them.
+pub fn split_eq_args(s: &str) -> Option<(String, String, bool)> {
     let s = s.trim();
     if let Some(inner) = s.strip_prefix('(') {
         let end = find_close(inner, 0, b'(', b')')?;
-        if !inner[end + 1..].trim().is_empty() {
-            return None;
-        }
+        let extra = !inner[end + 1..].trim().is_empty();
         let inner = &inner[..end];
         let comma = {
             let b = inner.as_bytes();
@@ -929,7 +936,7 @@ pub fn split_eq_args(s: &str) -> Option<(String, String)> {
             }
             found?
         };
-        return Some((inner[..comma].trim_end().to_string(), inner[comma + 1..].trim_start().to_string()));
+        return Some((inner[..comma].trim_end().to_string(), inner[comma + 1..].trim_start().to_string(), extra));
     }
     let mut rest = s;
     let mut parts = Vec::new();
@@ -943,12 +950,10 @@ pub fn split_eq_args(s: &str) -> Option<(String, String)> {
         parts.push(rest[1..1 + end].to_string());
         rest = &rest[end + 2..];
     }
-    if !rest.trim().is_empty() {
-        return None;
-    }
+    let extra = !rest.trim().is_empty();
     let b = parts.pop()?;
     let a = parts.pop()?;
-    Some((a, b))
+    Some((a, b, extra))
 }
 
 /// Split a prerequisite list on blanks, keeping `$(...)` / `${...}` references (still unexpanded after the
@@ -1016,9 +1021,9 @@ mod tests {
 
     #[test]
     fn eq_args() {
-        assert_eq!(split_eq_args("(a,b)"), Some(("a".into(), "b".into())));
-        assert_eq!(split_eq_args("(a, b)"), Some(("a".into(), "b".into())));
-        assert_eq!(split_eq_args("\"a\" 'b'"), Some(("a".into(), "b".into())));
+        assert_eq!(split_eq_args("(a,b)"), Some(("a".into(), "b".into(), false)));
+        assert_eq!(split_eq_args("(a, b)"), Some(("a".into(), "b".into(), false)));
+        assert_eq!(split_eq_args("\"a\" 'b'"), Some(("a".into(), "b".into(), false)));
         assert_eq!(split_eq_args("(a)"), None);
     }
 }

@@ -65,8 +65,8 @@ pub const VARS: &[(&str, &str)] = &[
     ("COMPILE.cc", "$(CXX) $(CXXFLAGS) $(CPPFLAGS) $(TARGET_ARCH) -c"),
 ];
 
-/// Value of `.FEATURES`.
-pub const FEATURES: &str = "target-specific order-only second-expansion else-if shortest-stem undefine oneshell nocomment grouped-target extra-prereqs notintermediate shell-export archives jobserver jobserver-fifo output-sync check-symlink guile load";
+/// Value of `.FEATURES`: only what this program implements (the upstream suite skips tests of missing features).
+pub const FEATURES: &str = "target-specific order-only second-expansion else-if shortest-stem undefine nocomment shell-export extra-prereqs";
 
 /// Built-in pattern rules as makefile text.
 pub const RULES: &str = "\

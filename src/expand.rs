@@ -144,44 +144,51 @@ fn replacement(rep: &str, stem: Option<&str>) -> String {
     }
 }
 
+/// Words joined as GNU does it: every word is followed by a space and the last space is dropped, so an
+/// empty replacement of a literal pattern leaves a gap.
+fn join_gnu(items: impl Iterator<Item = String>) -> String {
+    let mut acc = String::new();
+    for w in items {
+        acc.push_str(&w);
+        acc.push(' ');
+    }
+    acc.pop();
+    acc
+}
+
 pub fn patsubst(pat: &str, rep: &str, text: &str) -> String {
     let wild = split_pattern(pat).1.is_some();
-    let out: Vec<String> = words(text)
-        .into_iter()
-        .map(|w| match pat_stem(pat, w) {
-            Some(stem) => replacement(rep, wild.then_some(stem)),
-            None => w.to_string(),
-        })
-        .filter(|w| !w.is_empty())
-        .collect();
-    out.join(" ")
+    join_gnu(words(text).into_iter().filter_map(|w| match pat_stem(pat, w) {
+        // With a wildcard, an empty replacement removes the word altogether.
+        Some(_) if wild && rep.is_empty() => None,
+        Some(stem) => Some(replacement(rep, wild.then_some(stem))),
+        None => Some(w.to_string()),
+    }))
 }
 
 /// Substitution reference `$(v:from=to)`: no backslash processing; without `%` it replaces a suffix.
 fn subst_ref(from: &str, to: &str, value: &str) -> String {
-    let out: Vec<String> = words(value)
-        .into_iter()
-        .map(|w| match from.find('%') {
-            Some(p) => {
-                let (pre, suf) = (&from[..p], &from[p + 1..]);
-                if w.len() >= pre.len() + suf.len() && w.starts_with(pre) && w.ends_with(suf) {
-                    let stem = &w[pre.len()..w.len() - suf.len()];
-                    match to.find('%') {
-                        Some(_) => to.replacen('%', stem, 1),
-                        None => to.to_string(),
-                    }
-                } else {
-                    w.to_string()
+    join_gnu(words(value).into_iter().filter_map(|w| match from.find('%') {
+        Some(p) => {
+            let (pre, suf) = (&from[..p], &from[p + 1..]);
+            if w.len() >= pre.len() + suf.len() && w.starts_with(pre) && w.ends_with(suf) {
+                if to.is_empty() {
+                    return None;
                 }
+                let stem = &w[pre.len()..w.len() - suf.len()];
+                Some(match to.find('%') {
+                    Some(_) => to.replacen('%', stem, 1),
+                    None => to.to_string(),
+                })
+            } else {
+                Some(w.to_string())
             }
-            None => match w.strip_suffix(from) {
-                Some(stem) => format!("{stem}{to}"),
-                None => w.to_string(),
-            },
-        })
-        .filter(|w| !w.is_empty())
-        .collect();
-    out.join(" ")
+        }
+        None => Some(match w.strip_suffix(from) {
+            Some(stem) => format!("{stem}{to}"),
+            None => w.to_string(),
+        }),
+    }))
 }
 
 /// Split at whitespace, but a backslash keeps the next character in the word (`a\ b` is one word).
@@ -300,6 +307,7 @@ impl Make {
             }
             i += 1;
             if i >= b.len() {
+                out.push('$');
                 break;
             }
             match b[i] {
@@ -332,7 +340,7 @@ impl Make {
         let first = inner.split(|c: char| c.is_whitespace()).next().unwrap_or("");
         let loc = self.expanding_locs.last().cloned().flatten().or_else(|| self.loc.clone());
         let label = self.label();
-        if FUNCS.iter().any(|f| f.0 == first) && inner.len() > first.len() {
+        if FUNCS.iter().any(|f| f.0 == first) {
             Err(messages::unterminated_call(loc.as_ref(), &label, first))
         } else {
             Err(messages::unterminated_reference(loc.as_ref(), &label))

@@ -107,7 +107,7 @@ impl Make {
                 let on = v.export.unwrap_or(all);
                 let valid = n.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
                     && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
-                on && (valid || v.export == Some(true)) && !matches!(n.as_str(), "MAKEFLAGS" | "MFLAGS" | "MAKELEVEL")
+                on && (valid || v.export == Some(true)) && !matches!(n.as_str(), "MAKEFLAGS" | "MFLAGS" | "MAKELEVEL" | "MAKE_RESTARTS")
             })
             .map(|(n, _)| n.clone())
             .collect();
@@ -144,15 +144,36 @@ impl Make {
         Ok(argv)
     }
 
+    /// The command to run for `cmd`: the program executed directly when the shell is the default one and the
+    /// text has nothing the shell would interpret, otherwise `SHELL .SHELLFLAGS cmd`. Also returns the program name
+    /// used in "cannot execute" messages.
+    fn shell_command(&mut self, cmd: &str) -> R<(Command, String)> {
+        let argv = self.shell_and_flags()?;
+        let first = cmd.split_whitespace().next().unwrap_or("");
+        let direct = argv == ["/bin/sh", "-c"] && !cmd.contains(|c| SHELL_META.contains(c)) && !SHELL_ONLY.contains(&first);
+        let (mut c, prog);
+        if direct {
+            let ws = words(cmd);
+            c = Command::new(ws[0]);
+            c.args(&ws[1..]);
+            prog = first.to_string();
+        } else {
+            c = Command::new(&argv[0]);
+            c.args(&argv[1..]).arg(cmd);
+            prog = argv[0].clone();
+        }
+        Ok((c, prog))
+    }
+
     /// `$(shell cmd)` and `!=`: run, capture stdout, newlines become spaces, trailing newlines dropped.
     pub fn run_shell(&mut self, cmd: &str) -> R<String> {
+        if cmd.trim().is_empty() {
+            return Ok(String::new());
+        }
         self.flush();
         let env = self.build_env()?;
-        let argv = self.shell_and_flags()?;
-        let shell = argv[0].clone();
-        let out = Command::new(&shell)
-            .args(&argv[1..])
-            .arg(cmd)
+        let (mut c, prog) = self.shell_command(cmd)?;
+        let out = c
             .env_clear()
             .envs(env)
             .stdin(Stdio::inherit())
@@ -161,14 +182,15 @@ impl Make {
             .output();
         match out {
             Ok(o) => {
-                let code = o.status.code().unwrap_or(128 + 9);
-                self.vars.set(".SHELLSTATUS", code.to_string(), Flavor::Simple, Origin::Default);
+                use std::os::unix::process::ExitStatusExt;
+                let code = o.status.code().unwrap_or_else(|| 128 + o.status.signal().unwrap_or(9));
+                self.vars.set(".SHELLSTATUS", code.to_string(), Flavor::Simple, Origin::Override);
                 let text = String::from_utf8_lossy(&o.stdout).into_owned();
                 Ok(text.replace("\r\n", "\n").trim_end_matches('\n').replace('\n', " "))
             }
             Err(e) => {
-                self.err(&messages::exec_failed(&self.label(), &shell, &io_message(&e)));
-                self.vars.set(".SHELLSTATUS", "127".into(), Flavor::Simple, Origin::Default);
+                self.err(&messages::exec_failed(&self.label(), &prog, &io_message(&e)));
+                self.vars.set(".SHELLSTATUS", "127".into(), Flavor::Simple, Origin::Override);
                 Ok(String::new())
             }
         }
@@ -253,7 +275,16 @@ impl Make {
     pub fn remake_makefile(&mut self, name: &str) -> R<Outcome> {
         let mut walk = Walk::default();
         self.fill_mentioned(&mut walk);
-        self.update(&mut walk, name, None)
+        // Makefiles are remade for real even under -n and -q (manual 9.3).
+        let (dry, question) = (self.opts.dry_run, self.opts.question);
+        self.opts.dry_run = false;
+        self.opts.question = false;
+        let ran = self.ran;
+        let r = self.update(&mut walk, name, None);
+        self.opts.dry_run = dry;
+        self.opts.question = question;
+        self.ran = ran;
+        r
     }
 
     fn fill_mentioned(&self, walk: &mut Walk) {
@@ -825,20 +856,13 @@ impl Make {
     /// Run one recipe line; returns the exit status (127 when the program cannot be found).
     fn run_command(&mut self, cmd: &str) -> R<Ended> {
         self.flush();
-        let env = self.build_env()?;
-        let argv = self.shell_and_flags()?;
-        let shell = argv[0].clone();
-        let first = cmd.split_whitespace().next().unwrap_or("");
-        let direct = argv == ["/bin/sh", "-c"] && !cmd.contains(|c| SHELL_META.contains(c)) && !SHELL_ONLY.contains(&first);
-        let mut c;
-        if direct {
-            let ws = words(cmd);
-            c = Command::new(ws[0]);
-            c.args(&ws[1..]);
-        } else {
-            c = Command::new(&shell);
-            c.args(&argv[1..]).arg(cmd);
+        // Observed: with an `sh`-named shell, a line holding only `:` never starts it.
+        let shell_is_sh = self.shell_and_flags()?.first().is_some_and(|s| s.rsplit('/').next() == Some("sh"));
+        if cmd.trim() == ":" && shell_is_sh {
+            return Ok(Ended::Code(0));
         }
+        let env = self.build_env()?;
+        let (mut c, prog) = self.shell_command(cmd)?;
         c.env_clear().envs(env);
         match c.status() {
             Ok(st) => {
@@ -849,7 +873,6 @@ impl Make {
                 })
             }
             Err(e) => {
-                let prog = if direct { first.to_string() } else { shell };
                 self.err(&messages::exec_failed(&self.label(), &prog, &io_message(&e)));
                 Ok(Ended::Code(127))
             }

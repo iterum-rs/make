@@ -1,0 +1,2 @@
+$(info [$(findstring a)])
+all:;@:

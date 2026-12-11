@@ -134,7 +134,14 @@ impl Make {
         self.set_builtin(".LOADED", "", Origin::Default);
         self.set_builtin(".VARIABLES", "", Origin::Default);
         self.set_builtin(".RECIPEPREFIX", "", Origin::Default);
-        let mut dirs: Vec<String> = self.opts.include_dirs.clone();
+        // Only existing directories are listed, once each, without a trailing slash.
+        let mut dirs: Vec<String> = Vec::new();
+        for d in &self.opts.include_dirs {
+            let d = if d.len() > 1 { d.trim_end_matches('/') } else { d.as_str() };
+            if std::path::Path::new(d).is_dir() && !dirs.iter().any(|x| x == d) {
+                dirs.push(d.to_string());
+            }
+        }
         dirs.extend(["/usr/local/include".to_string(), "/usr/include".to_string()]);
         self.set_builtin(".INCLUDE_DIRS", &dirs.join(" "), Origin::Default);
         self.vars.set(".LIBPATTERNS", "lib%.so lib%.a".into(), Flavor::Recursive, Origin::Default);
