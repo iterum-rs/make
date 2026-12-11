@@ -1,0 +1,3 @@
+description = "4.5.3 a found prerequisite whose own prerequisite is newer is rebuilt locally"
+args = ["x"]
+compare_tree = true

@@ -1,0 +1,2 @@
+description = "4.5.2 vpath pattern with 4 backslash(es) before the percent"
+args = ["-k", "g1", "g2", "g3", "g4", "g5", "g6"]

@@ -1,0 +1,2 @@
+description = "4.5.4 $^ drops duplicates and $+ keeps found paths"
+args = []

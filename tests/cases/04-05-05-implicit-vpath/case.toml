@@ -1,0 +1,3 @@
+description = "4.5.5 implicit rules use sources found by search"
+args = ["all"]
+compare_tree = true

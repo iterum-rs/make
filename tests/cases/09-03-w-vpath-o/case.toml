@@ -1,0 +1,2 @@
+description = "9.3 -o on a prerequisite found by search"
+args = ["-o", "o"]

@@ -1,0 +1,2 @@
+description = "4.5.3 an up-to-date target found by search keeps the found path"
+args = ["all"]

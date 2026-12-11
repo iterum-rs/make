@@ -1,0 +1,3 @@
+description = "9.3 -W with the found path of a target with a newer prerequisite (b)"
+args = ["-W", "d/a", "x"]
+compare_tree = true

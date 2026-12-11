@@ -1,0 +1,3 @@
+description = "4.5.3 GPATH keeps the found path of a rebuilt target"
+args = ["all"]
+compare_tree = true

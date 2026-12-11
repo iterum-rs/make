@@ -1,0 +1,3 @@
+description = "4.5.3 a target whose found path is also named in the makefile is rebuilt there"
+args = ["x"]
+compare_tree = true

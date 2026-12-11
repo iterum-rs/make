@@ -139,6 +139,79 @@ pub struct Walk {
     no_implicit: HashSet<String>,
     /// Intermediate files that were made, in order.
     intermediates: Vec<String>,
+    /// Targets found through directory search whose path was kept: name -> path (manual 4.5.3).
+    found: HashMap<String, String>,
+}
+
+impl Walk {
+    /// The name to give a prerequisite once it is up to date: the path directory search found, if kept.
+    fn path_of(&self, name: &str) -> String {
+        self.found.get(name).cloned().unwrap_or_else(|| name.to_string())
+    }
+}
+
+/// A `vpath` pattern matched against a file name: `%` matches any sequence, `\%` is a literal percent and
+/// backslashes that quote a `%` or another such backslash are halved (manual 4.5.2).
+fn vpath_match(pat: &str, name: &str) -> bool {
+    // The directive's text is first unquoted like a rule's (an odd run of backslashes before a percent
+    // loses its quoting backslash and half of the rest, an even run is left alone), then the pattern is
+    // read again with the rules of the manual (observed on GNU make 4.4.1).
+    let mut first = String::new();
+    let cs: Vec<char> = pat.chars().collect();
+    let mut i = 0;
+    while i < cs.len() {
+        if cs[i] == '\\' {
+            let start = i;
+            while i < cs.len() && cs[i] == '\\' {
+                i += 1;
+            }
+            let run = i - start;
+            let keep = if i < cs.len() && cs[i] == '%' && run % 2 == 1 { (run - 1) / 2 } else { run };
+            first.extend(std::iter::repeat_n('\\', keep));
+        } else {
+            first.push(cs[i]);
+            i += 1;
+        }
+    }
+    let pat = first.as_str();
+    let (mut pre, mut suf) = (String::new(), String::new());
+    let mut wild = false;
+    let cs: Vec<char> = pat.chars().collect();
+    let mut i = 0;
+    while i < cs.len() {
+        if cs[i] == '\\' {
+            let start = i;
+            while i < cs.len() && cs[i] == '\\' {
+                i += 1;
+            }
+            let run = i - start;
+            let target = if wild { &mut suf } else { &mut pre };
+            if i < cs.len() && cs[i] == '%' {
+                target.extend(std::iter::repeat_n('\\', run / 2));
+                if run % 2 == 1 {
+                    target.push('%');
+                    i += 1;
+                }
+            } else {
+                target.extend(std::iter::repeat_n('\\', run));
+            }
+        } else if cs[i] == '%' && !wild {
+            wild = true;
+            i += 1;
+        } else {
+            if wild { suf.push(cs[i]) } else { pre.push(cs[i]) }
+            i += 1;
+        }
+    }
+    if wild {
+        name.len() >= pre.len() + suf.len() && name.starts_with(&pre) && name.ends_with(&suf)
+    } else {
+        pre == name
+    }
+}
+
+fn join_dir(dir: &str, file: &str) -> String {
+    format!("{}/{file}", dir.trim_end_matches('/'))
 }
 
 fn mtime(path: &str) -> Option<SystemTime> {
@@ -418,7 +491,7 @@ impl Make {
                 }
                 let mut ok = true;
                 for p in &prereqs {
-                    let reachable = mtime(p).is_some()
+                    let reachable = self.exists_or_found(p)
                         || self.rules.get(p).is_some()
                         || (mode == 2 && walk.mentioned.contains(p))
                         || self.rules.phony.contains(p)
@@ -479,6 +552,7 @@ impl Make {
             let before = self.ran;
             let seen = walk.done.contains_key(g);
             let o = self.update(&mut walk, g, None)?;
+            let shown = walk.path_of(g);
             if o.failed {
                 status = 2;
                 // Already reported when an earlier goal reached it; never said under -n and -q.
@@ -489,9 +563,9 @@ impl Make {
                 let t = self.rules.get(g);
                 let has_cmds = t.is_some_and(|t| t.has_recipe || t.dc.iter().any(|d| !d.recipe.is_empty())) || walk.implicit.contains(g);
                 let msg = if has_cmds && !self.rules.phony.contains(g) {
-                    messages::up_to_date(&self.label(), g)
+                    messages::up_to_date(&self.label(), &shown)
                 } else {
-                    messages::nothing_to_be_done(&self.label(), g)
+                    messages::nothing_to_be_done(&self.label(), &shown)
                 };
                 if !self.opts.silent && !self.opts.question {
                     self.out(&msg);
@@ -559,15 +633,57 @@ impl Make {
             walk.done.insert(name.to_string(), o);
             return Ok(o);
         }
-        let own_mtime = self.mt(name);
-        let real_before = mtime(name);
+        let orig_name = name;
+        let mut own_mtime = self.mt(name);
+        let mut real_before = mtime(name);
         let phony = self.rules.phony.contains(name);
+        // Directory search: a target missing here may live in a `VPATH` / `vpath` directory.
+        let mut found: Option<String> = None;
+        if own_mtime.is_none() && !phony {
+            found = self.vpath_search(name)?;
+            if let Some(p) = &found {
+                // Its own time is the real one: `-W` and `-o` only change how others see the file.
+                own_mtime = mtime(p);
+                if self.old_files.contains(p.as_str()) && !self.new_files.contains(p.as_str()) {
+                    let o = Outcome::default();
+                    walk.found.insert(name.to_string(), p.clone());
+                    walk.done.insert(name.to_string(), o);
+                    return Ok(o);
+                }
+            }
+        }
         if self.rules.get(name).is_some_and(|t| !t.dc.is_empty()) {
-            let o = self.update_double(walk, name)?;
+            let o = self.update_double(walk, name, found.as_deref())?;
             walk.done.insert(name.to_string(), o);
             return Ok(o);
         }
-        let explicit = self.rules.get(name).cloned();
+        let mut explicit = self.rules.get(name).cloned();
+        // A found path the makefile also names as a target is the same file: the rules merge, the recipe
+        // of the found path wins, its prerequisites come first.
+        if let Some(p) = found.as_deref().filter(|p| walk.mentioned.contains(*p)) {
+            if let Some(r2) = self.rules.get(p).cloned() {
+                let mut m = r2.clone();
+                if let Some(t) = explicit.take() {
+                    if t.has_recipe && r2.has_recipe {
+                        let loc = t.recipe.first().map(|l| l.loc.clone()).or(t.recipe_loc.clone());
+                        if let Some(loc) = loc {
+                            self.err(&format!("{loc}: Recipe was specified for file '{name}' at {loc},"));
+                            self.err(&format!("{loc}: but '{name}' is now considered the same file as '{p}'."));
+                            self.err(&format!("{loc}: Recipe for '{name}' will be ignored in favor of the one for '{p}'."));
+                        }
+                    }
+                    m.prereqs.extend(t.prereqs.iter().cloned());
+                    m.order_only.extend(t.order_only.iter().cloned());
+                    if !r2.has_recipe {
+                        m.recipe = t.recipe.clone();
+                        m.has_recipe = t.has_recipe;
+                        m.recipe_loc = t.recipe_loc.clone();
+                    }
+                    m.vars.extend(t.vars.iter().cloned());
+                }
+                explicit = Some(m);
+            }
+        }
         let has_recipe = explicit.as_ref().is_some_and(|r| r.has_recipe);
         let mut chosen = None;
         if !has_recipe && !phony && !((explicit.is_some() || own_mtime.is_none()) && walk.no_implicit.contains(name)) {
@@ -577,6 +693,9 @@ impl Make {
         let rule = match (explicit, chosen) {
             (None, None) if !phony => {
                 let o = self.update_without_rule(name, needed_by, own_mtime)?;
+                if let (Some(p), false) = (&found, o.failed) {
+                    walk.found.insert(name.to_string(), p.clone());
+                }
                 walk.done.insert(name.to_string(), o);
                 return Ok(o);
             }
@@ -646,6 +765,7 @@ impl Make {
                 let p = &rule.order_only[i];
                 let o = self.update(walk, p, Some(name))?;
                 if !o.dropped {
+                    rule.order_only[i] = walk.path_of(&rule.order_only[i]);
                     order_i.push(i);
                     failed |= o.failed;
                 }
@@ -658,6 +778,8 @@ impl Make {
             if o.dropped {
                 continue;
             }
+            rule.prereqs[i] = walk.path_of(&rule.prereqs[i]);
+            let p = &rule.prereqs[i];
             failed |= o.failed;
             any_remade |= o.remade;
             let newer_file = match (self.mt(p), own_mtime) {
@@ -685,6 +807,7 @@ impl Make {
             if o.dropped {
                 continue;
             }
+            let p = &walk.path_of(p);
             failed |= o.failed;
             any_remade |= o.remade;
             extra_newer |= matches!((self.mt(p), own_mtime), (Some(pm), Some(tm)) if pm > tm);
@@ -695,6 +818,22 @@ impl Make {
         let mut outcome = Outcome { failed, ..Outcome::default() };
         if !failed {
             let needs = phony || !exists_before || any_remade || extra_newer || !newer.is_empty() || self.opts.always_make;
+            // An out-of-date target found by directory search is rebuilt where the makefile names it,
+            // unless the directory is in `GPATH`.
+            let mut target = name.to_string();
+            if needs {
+                if let Some(p) = &found {
+                    // A found path the makefile or `-W`/`-o` already names is the same file: no throwing away.
+                    let known = walk.mentioned.contains(p.as_str()) || self.new_files.contains(p.as_str());
+                    if known || self.in_gpath(p)? {
+                        target = p.clone();
+                        real_before = mtime(p);
+                    } else {
+                        found = None;
+                    }
+                }
+            }
+            let name = target.as_str();
             if needs {
                 outcome.remade = true;
                 self.touch_skipped = 0;
@@ -730,25 +869,87 @@ impl Make {
                 }
             }
         }
-        walk.done.insert(name.to_string(), outcome);
+        if let (Some(p), false) = (found, outcome.failed) {
+            walk.found.insert(orig_name.to_string(), p);
+        }
+        walk.done.insert(orig_name.to_string(), outcome);
         Ok(outcome)
     }
 
+    /// Directories listed in the variable `var` (colons or blanks), as written.
+    fn path_var(&mut self, var: &str) -> R<Vec<String>> {
+        let v = self.lookup(var)?;
+        Ok(v.split(|c: char| c == ':' || c.is_ascii_whitespace()).filter(|d| !d.is_empty()).map(String::from).collect())
+    }
+
+    /// Directory search (manual 4.5): the path of `name` in the directories of the matching `vpath`
+    /// directives, then `VPATH`, when the file is not in the current directory.
+    fn vpath_search(&mut self, name: &str) -> R<Option<String>> {
+        let mut n = name;
+        while let Some(r) = n.strip_prefix("./") {
+            n = r.trim_start_matches('/');
+        }
+        if n.is_empty() || n.starts_with('/') || n.ends_with('/') {
+            return Ok(None);
+        }
+        let mut dirs: Vec<String> = Vec::new();
+        for (pat, ds) in &self.rules.vpaths {
+            if vpath_match(pat, n) {
+                dirs.extend(ds.iter().cloned());
+            }
+        }
+        dirs.extend(self.path_var("VPATH")?);
+        for d in dirs {
+            let p = join_dir(&d, n);
+            if mtime(&p).is_some() {
+                return Ok(Some(p));
+            }
+        }
+        Ok(None)
+    }
+
+    /// The file `name` exists, here or through directory search.
+    fn exists_or_found(&mut self, name: &str) -> bool {
+        mtime(name).is_some() || self.vpath_search(name).ok().flatten().is_some()
+    }
+
+    /// An out-of-date target found in a directory listed in `GPATH` is rebuilt there (manual 4.5.3).
+    fn in_gpath(&mut self, path: &str) -> R<bool> {
+        let Some(p) = path.rfind('/') else { return Ok(false) };
+        let dir = path[..p].trim_end_matches('/');
+        Ok(self.path_var("GPATH")?.iter().any(|g| g.trim_end_matches('/') == dir))
+    }
+
     /// A `-lNAME` prerequisite names the library file found through `.LIBPATTERNS` (manual 4.5.6): the current
-    /// directory, the `VPATH` directories, then `/lib`, `/usr/lib` and `/usr/local/lib`; the first directory
-    /// holding a match wins. Without a match the word is left alone.
+    /// directory, the matching `vpath` directories, the `VPATH` directories, then `/lib`, `/usr/lib` and
+    /// `/usr/local/lib`; the first directory holding a match wins. Without a match the word is left alone.
     fn resolve_lib(&mut self, word: &str) -> R<String> {
         let Some(lib) = word.strip_prefix("-l").filter(|l| !l.is_empty()) else { return Ok(word.to_string()) };
         let patterns = self.lookup(".LIBPATTERNS")?;
-        let vpath = self.lookup("VPATH")?;
-        let mut dirs: Vec<String> = vec![String::new()];
-        dirs.extend(vpath.split(|c: char| c == ':' || c.is_ascii_whitespace()).filter(|d| !d.is_empty()).map(|d| format!("{d}/")));
-        dirs.extend(["/lib/", "/usr/lib/", "/usr/local/lib/"].map(String::from));
-        for d in dirs {
-            for pat in words(&patterns) {
-                let file = format!("{d}{}", pat.replacen('%', lib, 1));
-                if std::path::Path::new(&file).exists() {
-                    return Ok(file);
+        let files: Vec<String> = words(&patterns).iter().map(|p| p.replacen('%', lib, 1)).collect();
+        let exists = |p: &str| std::path::Path::new(p).exists();
+        // The current directory first, then each `vpath` directive that matches a candidate, then `VPATH`.
+        if let Some(f) = files.iter().find(|f| exists(f)) {
+            return Ok(f.clone());
+        }
+        let mut places: Vec<(String, Vec<String>)> = Vec::new();
+        for (pat, ds) in &self.rules.vpaths {
+            let fs: Vec<String> = files.iter().filter(|f| vpath_match(pat, f)).cloned().collect();
+            if !fs.is_empty() {
+                places.extend(ds.iter().map(|d| (d.clone(), fs.clone())));
+            }
+        }
+        for d in self.path_var("VPATH")? {
+            places.push((d, files.clone()));
+        }
+        for d in ["/lib", "/usr/lib", "/usr/local/lib"] {
+            places.push((d.to_string(), files.clone()));
+        }
+        for (d, fs) in places {
+            for f in fs {
+                let p = join_dir(&d, &f);
+                if exists(&p) {
+                    return Ok(p);
                 }
             }
         }
@@ -843,12 +1044,12 @@ impl Make {
     }
 
     /// Double-colon target: every rule is considered on its own (manual 4.13).
-    fn update_double(&mut self, walk: &mut Walk, name: &str) -> R<Outcome> {
+    fn update_double(&mut self, walk: &mut Walk, name: &str, found: Option<&str>) -> R<Outcome> {
         let phony = self.rules.phony.contains(name);
         let rules = self.rules.get(name).map(|t| t.dc.clone()).unwrap_or_default();
         let mut outcome = Outcome::default();
         walk.stack.push(name.to_string());
-        let own = self.mt(name);
+        let own = found.map_or_else(|| self.mt(name), |p| self.mt(p));
         let (early, late) = self.extra_prereqs(name)?;
         let mut extra_failed = false;
         for p in early.iter().chain(late.iter()) {
@@ -863,6 +1064,7 @@ impl Make {
                 if o.dropped {
                     continue;
                 }
+                let p = &walk.path_of(p);
                 normal.push(p.clone());
                 failed |= o.failed;
                 any_remade |= o.remade;
@@ -874,7 +1076,7 @@ impl Make {
             for p in &r.order_only {
                 let o = self.update(walk, p, Some(name))?;
                 if !o.dropped {
-                    order.push(p.clone());
+                    order.push(walk.path_of(p));
                     failed |= o.failed;
                 }
             }
@@ -905,6 +1107,9 @@ impl Make {
             }
         }
         walk.stack.pop();
+        if let (Some(p), false, false) = (found, outcome.failed, outcome.remade) {
+            walk.found.insert(name.to_string(), p.to_string());
+        }
         Ok(outcome)
     }
 

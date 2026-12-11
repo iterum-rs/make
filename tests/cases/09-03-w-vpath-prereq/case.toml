@@ -1,0 +1,2 @@
+description = "9.3 -W on a prerequisite that is only found by search"
+args = ["-W", "o"]

@@ -1,0 +1,2 @@
+description = "4.5.1 a name with a directory is searched below each VPATH directory"
+args = ["x", "y"]

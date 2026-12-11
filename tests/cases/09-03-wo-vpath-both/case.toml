@@ -1,0 +1,3 @@
+description = "9.3 -W and -o with found paths"
+args = ["-W", "d/t", "-o", "d/a", "x"]
+compare_tree = true

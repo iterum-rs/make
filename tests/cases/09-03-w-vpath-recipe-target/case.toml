@@ -1,0 +1,2 @@
+description = "9.3 -W on a found prerequisite with a rule"
+args = ["-W", "a", "o2"]

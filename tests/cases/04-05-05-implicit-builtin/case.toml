@@ -1,0 +1,2 @@
+description = "4.5.5 the built-in C rule compiles a source found by search"
+args = ["-n", "foo.o"]

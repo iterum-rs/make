@@ -87,6 +87,8 @@ pub struct Rules {
     pub delete_on_error: bool,
     /// `.SECONDEXPANSION` was seen: later prerequisite lists are expanded again when used.
     pub second_expansion: bool,
+    /// `vpath` directives in order: raw pattern and its directories.
+    pub vpaths: Vec<(String, Vec<String>)>,
     pub pattern_vars: Vec<(String, TVar)>,
 }
 

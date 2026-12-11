@@ -1,0 +1,2 @@
+description = "9.3 -o with the found path"
+args = ["-o", "d/o"]

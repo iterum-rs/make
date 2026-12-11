@@ -563,8 +563,25 @@ impl Make {
                 Ok(true)
             }
             "vpath" => {
-                // TODO(milestone 2): vpath / VPATH search.
-                self.fail(|l, lab| messages::not_implemented(l, lab, "the 'vpath' directive"))
+                let text = self.expand(rest)?;
+                let ws = words(&text);
+                match ws.split_first() {
+                    None => self.rules.vpaths.clear(),
+                    Some((pat, dirs)) => {
+                        if dirs.is_empty() {
+                            self.rules.vpaths.retain(|(p, _)| p != pat);
+                        } else {
+                            let list: Vec<String> = dirs
+                                .iter()
+                                .flat_map(|d| d.split(':'))
+                                .filter(|d| !d.is_empty())
+                                .map(String::from)
+                                .collect();
+                            self.rules.vpaths.push((pat.to_string(), list));
+                        }
+                    }
+                }
+                Ok(true)
             }
             _ => Ok(false),
         }

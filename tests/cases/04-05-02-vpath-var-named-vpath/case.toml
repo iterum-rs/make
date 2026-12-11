@@ -1,0 +1,2 @@
+description = "4.5.2 vpath followed by an assignment is a variable"
+args = []

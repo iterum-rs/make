@@ -1,0 +1,3 @@
+description = "9.3 -o with the found path of a stale target"
+args = ["-o", "d/t", "x"]
+compare_tree = true

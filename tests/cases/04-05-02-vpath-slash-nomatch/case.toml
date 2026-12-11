@@ -1,0 +1,2 @@
+description = "4.5.2 a pattern without a directory does not match a name with one"
+args = []

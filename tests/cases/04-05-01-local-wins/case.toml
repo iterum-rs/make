@@ -1,0 +1,2 @@
+description = "4.5.1 a file in the current directory wins over VPATH"
+args = []

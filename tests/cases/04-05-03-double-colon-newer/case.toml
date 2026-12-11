@@ -1,0 +1,2 @@
+description = "4.5.3 double-colon target found by search, with a newer prerequisite"
+args = ["x"]

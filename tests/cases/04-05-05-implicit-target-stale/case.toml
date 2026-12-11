@@ -1,0 +1,3 @@
+description = "4.5.5 an implicit target found by search and out of date is rebuilt here"
+args = ["all"]
+compare_tree = true

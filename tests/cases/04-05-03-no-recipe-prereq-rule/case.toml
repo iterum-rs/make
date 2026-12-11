@@ -1,0 +1,2 @@
+description = "4.5.3 a found prerequisite with an unneeded rule"
+args = ["x"]
