@@ -12,3 +12,5 @@ and do not use it.
   (`docs/verification.md` §1) and run both makes. Never guess an output or an error message.
 - Design: `docs/architecture.md`. Verification: `docs/verification.md`.
 - Everything in English. Each commit body says what was AI-generated and how it was checked.
+- One commit per GNU behaviour (one option, message or rule semantics), with its harness cases in the same
+  commit; never bundle several behaviours in one commit.
