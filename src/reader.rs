@@ -888,6 +888,14 @@ impl Make {
                 }
                 continue;
             }
+            // Files named by a special target count as mentioned (they take part in implicit-rule searches).
+            if matches!(
+                t.as_str(),
+                ".SUFFIXES" | ".PRECIOUS" | ".DELETE_ON_ERROR" | ".INTERMEDIATE" | ".SECONDARY" | ".SILENT" | ".IGNORE"
+                    | ".NOTINTERMEDIATE" | ".NOTPARALLEL" | ".EXPORT_ALL_VARIABLES" | ".LOW_RESOLUTION_TIME"
+            ) {
+                self.rules.special_mentions.extend(normal.iter().cloned());
+            }
             match t.as_str() {
                 ".SUFFIXES" => {
                     if normal.is_empty() {

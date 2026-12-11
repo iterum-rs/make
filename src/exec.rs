@@ -560,6 +560,7 @@ impl Make {
     }
 
     fn fill_mentioned(&self, walk: &mut Walk) {
+        walk.mentioned.extend(self.rules.special_mentions.iter().cloned());
         for (n, t) in &self.rules.targets {
             walk.mentioned.insert(n.clone());
             walk.mentioned.extend(t.prereqs.iter().cloned());
@@ -744,6 +745,14 @@ impl Make {
         let mut n_impl = 0usize;
         let rule = match (explicit, chosen) {
             (None, None) if !phony => {
+                // A missing file named in `.INTERMEDIATE` or `.SECONDARY` needs no rule while its target exists.
+                let named = self.rules.intermediate.contains(name) || self.rules.secondary.contains(name);
+                let parent_exists = needed_by.is_some_and(|n| self.mt(walk.cur.get(n).map_or(n, |p| p.as_str())).is_some());
+                if named && own_mtime.is_none() && parent_exists && !self.opts.always_make {
+                    let o = Outcome::default();
+                    walk.done.insert(name.to_string(), o);
+                    return Ok(o);
+                }
                 let o = self.update_without_rule(name, needed_by, own_mtime)?;
                 if let (Some(p), false) = (&found, o.failed) {
                     walk.found.insert(name.to_string(), p.clone());
@@ -786,6 +795,15 @@ impl Make {
                 walk.stack.push(name.to_string());
                 let prereqs = rule.prereqs.clone();
                 for p in &prereqs {
+                    // A prerequisite that is missing and cannot be made does not make the intermediate stale.
+                    if self.mt(p).is_none()
+                        && self.rules.get(p).is_none()
+                        && !self.rules.phony.contains(p)
+                        && !self.exists_or_found(p)
+                        && self.find_implicit(walk, p, 0, &mut Vec::new()).is_none()
+                    {
+                        continue;
+                    }
                     let o = self.update(walk, p, Some(&shown_name))?;
                     stale |= o.remade || o.failed || self.mt(&walk.path_of(p)).is_some_and(|m| m > pm);
                 }
@@ -796,7 +814,7 @@ impl Make {
                     return Ok(o);
                 }
             }
-            if own_mtime.is_none() && (named || (implicit_inter && !secondary)) && !precious {
+            if own_mtime.is_none() && needed_by.is_some() && (named || (implicit_inter && !secondary)) && !precious {
                 walk.intermediates.push(name.to_string());
             }
         }
@@ -1171,7 +1189,7 @@ impl Make {
                 outcome.failed = true;
                 continue;
             }
-            let needs = phony || own.is_none() || r.prereqs.is_empty() || any_remade || !newer.is_empty() || self.opts.always_make;
+            let needs = phony || own.is_none() || (r.prereqs.is_empty() && r.order_only.is_empty()) || any_remade || !newer.is_empty() || self.opts.always_make;
             if needs && !r.recipe.is_empty() {
                 outcome.remade = true;
                 self.touch_skipped = 0;

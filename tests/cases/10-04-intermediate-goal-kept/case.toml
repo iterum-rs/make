@@ -1,0 +1,2 @@
+description = "an .INTERMEDIATE target given as a goal is not deleted"
+args = ["b"]

@@ -1,0 +1,2 @@
+description = "a file named by .PRECIOUS is mentioned: the pattern rule applies and needs it"
+args = ["-n", "a.o"]

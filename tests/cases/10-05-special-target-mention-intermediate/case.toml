@@ -1,0 +1,2 @@
+description = "a file named by .INTERMEDIATE takes part in the implicit-rule search of a.o"
+args = ["-n", "a.o"]

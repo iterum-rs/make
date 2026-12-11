@@ -1,0 +1,2 @@
+description = "a double-colon rule with only an order-only prerequisite is not always remade"
+args = []

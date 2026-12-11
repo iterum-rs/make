@@ -1,0 +1,2 @@
+description = "bare .SECONDARY: missing prerequisites without rules do not stop an up-to-date target"
+args = ["a"]
