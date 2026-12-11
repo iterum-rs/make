@@ -1,0 +1,2 @@
+description = "-s hides Nothing to be done and is up to date"
+args = ["-s", "all"]

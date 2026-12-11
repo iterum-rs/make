@@ -270,7 +270,9 @@ impl Make {
                 } else {
                     messages::nothing_to_be_done(&self.label(), g)
                 };
-                self.out(&msg);
+                if !self.opts.silent {
+                    self.out(&msg);
+                }
             }
         }
         let made = std::mem::take(&mut walk.intermediates);
