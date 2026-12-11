@@ -1,0 +1,2 @@
+description = "explicit prerequisites merge with implicit ones"
+args = ["-n", "foo.o"]

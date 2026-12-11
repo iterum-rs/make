@@ -1,0 +1,2 @@
+description = ".SUFFIXES: clears the list"
+args = ["a.o"]

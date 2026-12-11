@@ -1,0 +1,2 @@
+description = "lex and yacc chains, dry run"
+args = ["-n", "scan.o", "parse.o"]

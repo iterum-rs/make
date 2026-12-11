@@ -21,6 +21,19 @@ pub struct Target {
     /// Id of the rule line that provided the current recipe.
     pub recipe_rule: usize,
     pub recipe_loc: Option<Loc>,
+    /// Stem of a static pattern rule.
+    pub stem: Option<String>,
+}
+
+/// An implicit (pattern) rule.
+#[derive(Clone, Debug, Default)]
+pub struct PatRule {
+    pub targets: Vec<String>,
+    pub prereqs: Vec<String>,
+    pub order_only: Vec<String>,
+    pub recipe: Vec<RecipeLine>,
+    /// Derived from a suffix pair (`%.o: %.c`): dropped when `.SUFFIXES` no longer lists both.
+    pub suffix: Option<(String, String)>,
 }
 
 #[derive(Default)]
@@ -33,6 +46,13 @@ pub struct Rules {
     pub silent_all: bool,
     pub ignore_all: bool,
     pub next_rule_id: usize,
+    pub patterns: Vec<PatRule>,
+    pub suffixes: Vec<String>,
+    pub precious: HashSet<String>,
+    pub precious_all: bool,
+    pub intermediate: HashSet<String>,
+    pub secondary: HashSet<String>,
+    pub secondary_all: bool,
 }
 
 impl Rules {

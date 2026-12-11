@@ -1,0 +1,2 @@
+description = "-R disables built-in variables"
+args = ["-R", "-n", "a.o"]

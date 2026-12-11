@@ -1,0 +1,2 @@
+description = "-r disables built-in rules"
+args = ["-r", "-n", "a.o"]

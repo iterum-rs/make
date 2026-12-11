@@ -1,0 +1,2 @@
+description = "no rule when no pattern matches"
+args = ["nothing.x"]

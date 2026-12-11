@@ -1,0 +1,3 @@
+description = "static pattern rules"
+args = []
+compare_tree = true

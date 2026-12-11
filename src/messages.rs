@@ -242,3 +242,7 @@ pub fn include_missing(loc: &Loc, name: &str) -> String {
 pub fn failed_remake(loc: &Loc, name: &str) -> String {
     format!("{loc}: Failed to remake makefile '{name}'.")
 }
+
+pub fn static_mismatch(loc: &Loc, target: &str) -> String {
+    format!("{loc}: target '{target}' doesn't match the target pattern")
+}

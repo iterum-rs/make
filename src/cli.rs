@@ -224,7 +224,10 @@ pub fn parse_onto(base: Options, argv: &[String], label: &str) -> Result<Options
                 "ignore-errors" => o.ignore_errors = true,
                 "environment-overrides" => o.env_override = true,
                 "no-builtin-rules" => o.no_builtin_rules = true,
-                "no-builtin-variables" => o.no_builtin_vars = true,
+                "no-builtin-variables" => {
+                    o.no_builtin_vars = true;
+                    o.no_builtin_rules = true;
+                }
                 "always-make" => o.always_make = true,
                 "print-directory" => o.print_directory = true,
                 "no-print-directory" => o.no_print_directory = true,
@@ -275,7 +278,10 @@ pub fn parse_onto(base: Options, argv: &[String], label: &str) -> Result<Options
                 'i' => o.ignore_errors = true,
                 'e' => o.env_override = true,
                 'r' => o.no_builtin_rules = true,
-                'R' => o.no_builtin_vars = true,
+                'R' => {
+                    o.no_builtin_vars = true;
+                    o.no_builtin_rules = true;
+                }
                 'B' => o.always_make = true,
                 'w' => o.print_directory = true,
                 'v' => o.version = true,

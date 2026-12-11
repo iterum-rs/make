@@ -21,21 +21,22 @@ const SHELL_ONLY: &[&str] = &[
 /// Characters that force the use of the shell (otherwise the command is run directly).
 const SHELL_META: &str = "\"'`$|&;<>(){}[]*?~#=%\\\n";
 
-/// Default suffix list (manual 10.7); TODO(milestone 2): honour `.SUFFIXES` changes.
-const SUFFIXES: &[&str] = &[
-    ".out", ".a", ".ln", ".o", ".c", ".cc", ".C", ".cpp", ".p", ".f", ".F", ".m", ".r", ".y", ".l", ".ym", ".lm",
-    ".s", ".S", ".mod", ".sym", ".def", ".h", ".info", ".dvi", ".tex", ".texinfo", ".texi", ".txinfo", ".w",
-    ".ch", ".web", ".sh", ".elc", ".el",
-];
-
 /// `$*` of an explicit rule: the target minus a recognised suffix, else empty.
-fn explicit_stem(target: &str) -> String {
-    SUFFIXES
+fn explicit_stem(suffixes: &[String], target: &str) -> String {
+    suffixes
         .iter()
-        .filter(|s| target.len() > s.len() && target.ends_with(*s))
+        .filter(|s| target.len() > s.len() && target.ends_with(s.as_str()))
         .max_by_key(|s| s.len())
         .map(|s| target[..target.len() - s.len()].to_string())
         .unwrap_or_default()
+}
+
+/// An implicit rule chosen for a target.
+struct Chosen {
+    rule: usize,
+    stem: String,
+    prereqs: Vec<String>,
+    order: Vec<String>,
 }
 
 /// How a command ended.
@@ -78,6 +79,12 @@ pub struct Outcome {
 pub struct Walk {
     done: HashMap<String, Outcome>,
     stack: Vec<String>,
+    /// Names appearing in the makefile as targets or prerequisites.
+    mentioned: HashSet<String>,
+    /// Targets whose recipe came from an implicit rule.
+    implicit: HashSet<String>,
+    /// Intermediate files that were made, in order.
+    intermediates: Vec<String>,
 }
 
 fn mtime(path: &str) -> Option<SystemTime> {
@@ -152,15 +159,100 @@ impl Make {
         }
     }
 
+    fn rule_enabled(&self, i: usize) -> bool {
+        let r = &self.rules.patterns[i];
+        if r.recipe.is_empty() {
+            return false;
+        }
+        match &r.suffix {
+            Some((a, b)) => {
+                let has = |x: &String| self.rules.suffixes.contains(x);
+                has(a) && (b.is_empty() || has(b))
+            }
+            None => true,
+        }
+    }
+
+    /// Implicit rule search (manual 10.8): the matching rule with the shortest stem whose prerequisites
+    /// exist or can be made.
+    fn find_implicit(&mut self, walk: &Walk, name: &str, depth: usize, seen: &mut Vec<String>) -> Option<Chosen> {
+        // Rules whose prerequisites exist (or are mentioned) win over rules needing a chain of intermediates.
+        match self.search_implicit(walk, name, depth, seen, false) {
+            Some(c) => Some(c),
+            None => self.search_implicit(walk, name, depth, seen, true),
+        }
+    }
+
+    fn search_implicit(&mut self, walk: &Walk, name: &str, depth: usize, seen: &mut Vec<String>, chain: bool) -> Option<Chosen> {
+        if depth > 6 || seen.iter().any(|s| s == name) {
+            return None;
+        }
+        seen.push(name.to_string());
+        let (dir, base) = match name.rfind('/') {
+            Some(p) => (&name[..=p], &name[p + 1..]),
+            None => ("", name),
+        };
+        let mut best: Option<Chosen> = None;
+        for i in 0..self.rules.patterns.len() {
+            if !self.rule_enabled(i) {
+                continue;
+            }
+            let rule = self.rules.patterns[i].clone();
+            for tp in &rule.targets {
+                let slash = tp.contains('/');
+                let subject = if slash { name } else { base };
+                let Some(stem) = crate::expand::pat_stem(tp, subject).map(String::from) else { continue };
+                let stem = if slash { stem } else { format!("{dir}{stem}") };
+                if tp == "%" && depth > 0 {
+                    continue;
+                }
+                if best.as_ref().is_some_and(|b| b.stem.len() <= stem.len()) {
+                    continue;
+                }
+                let sub = |w: &String| w.replacen('%', &stem, 1);
+                let prereqs: Vec<String> = rule.prereqs.iter().map(sub).collect();
+                let order: Vec<String> = rule.order_only.iter().map(sub).collect();
+                if prereqs.iter().any(|p| p == name) {
+                    continue;
+                }
+                let mut ok = true;
+                for p in &prereqs {
+                    let reachable = mtime(p).is_some()
+                        || walk.mentioned.contains(p)
+                        || (chain && tp != "%" && self.find_implicit(walk, p, depth + 1, seen).is_some());
+                    if !reachable {
+                        ok = false;
+                        break;
+                    }
+                }
+                if ok {
+                    best = Some(Chosen { rule: i, stem, prereqs, order });
+                }
+            }
+        }
+        seen.pop();
+        best
+    }
+
     /// Bring a makefile up to date (manual 3.5); true when its recipe ran.
     pub fn remake_makefile(&mut self, name: &str) -> R<Outcome> {
         let mut walk = Walk::default();
+        self.fill_mentioned(&mut walk);
         self.update(&mut walk, name, None)
+    }
+
+    fn fill_mentioned(&self, walk: &mut Walk) {
+        for (n, t) in &self.rules.targets {
+            walk.mentioned.insert(n.clone());
+            walk.mentioned.extend(t.prereqs.iter().cloned());
+            walk.mentioned.extend(t.order_only.iter().cloned());
+        }
     }
 
     /// Update every goal in turn. Returns the exit status.
     pub fn update_goals(&mut self, goals: &[String]) -> R<i32> {
         let mut walk = Walk::default();
+        self.fill_mentioned(&mut walk);
         let mut status = 0;
         for g in goals {
             let before = self.ran;
@@ -172,7 +264,7 @@ impl Make {
                 }
             } else if self.ran == before {
                 let t = self.rules.get(g);
-                let has_cmds = t.is_some_and(|t| t.has_recipe);
+                let has_cmds = t.is_some_and(|t| t.has_recipe) || walk.implicit.contains(g);
                 let msg = if has_cmds && !self.rules.phony.contains(g) {
                     messages::up_to_date(&self.label(), g)
                 } else {
@@ -181,7 +273,24 @@ impl Make {
                 self.out(&msg);
             }
         }
-        Ok(status)
+        let made = std::mem::take(&mut walk.intermediates);
+        let gone: Vec<String> = made
+            .into_iter()
+            .filter(|f| {
+                !self.rules.precious_all
+                    && !self.rules.precious.contains(f)
+                    && (self.opts.dry_run || std::path::Path::new(f).exists())
+            })
+            .collect();
+        if !gone.is_empty() {
+            self.out(&format!("rm {}", gone.join(" ")));
+            if !self.opts.dry_run {
+                for f in &gone {
+                    let _ = std::fs::remove_file(f);
+                }
+            }
+        }
+                Ok(status)
     }
 
     fn update(&mut self, walk: &mut Walk, name: &str, needed_by: Option<&str>) -> R<Outcome> {
@@ -196,11 +305,55 @@ impl Make {
         }
         let own_mtime = mtime(name);
         let phony = self.rules.phony.contains(name);
-        let rule = self.rules.get(name).cloned();
-        let Some(rule) = rule else {
-            let o = self.update_without_rule(name, needed_by, own_mtime)?;
-            walk.done.insert(name.to_string(), o);
-            return Ok(o);
+        let explicit = self.rules.get(name).cloned();
+        let has_recipe = explicit.as_ref().is_some_and(|r| r.has_recipe);
+        let mut chosen = None;
+        if !has_recipe && !phony {
+            chosen = self.find_implicit(walk, name, 0, &mut Vec::new());
+        }
+        let rule = match (explicit, chosen) {
+            (None, None) => {
+                let o = self.update_without_rule(name, needed_by, own_mtime)?;
+                walk.done.insert(name.to_string(), o);
+                return Ok(o);
+            }
+            (e, None) => e.unwrap_or_default(),
+            (e, Some(c)) => {
+                let mut t = e.unwrap_or_default();
+                let pr = &self.rules.patterns[c.rule];
+                let mut prereqs = c.prereqs.clone();
+                prereqs.extend(t.prereqs.iter().cloned());
+                let mut order = c.order.clone();
+                order.extend(t.order_only.iter().cloned());
+                t.prereqs = prereqs;
+                t.order_only = order;
+                t.recipe = pr.recipe.clone();
+                t.has_recipe = true;
+                t.stem = Some(c.stem.clone());
+                walk.implicit.insert(name.to_string());
+                let secondary = self.rules.secondary_all || self.rules.secondary.contains(name);
+                let intermediate = self.rules.intermediate.contains(name)
+                    || (!walk.mentioned.contains(name) && needed_by.is_some() && !secondary);
+                if intermediate && !self.rules.precious.contains(name) {
+                    // A missing intermediate is not remade when its target is newer than its sources.
+                    if let (None, Some(pm)) = (own_mtime, needed_by.and_then(mtime)) {
+                        let mut stale = false;
+                        walk.stack.push(name.to_string());
+                        for p in &t.prereqs {
+                            let o = self.update(walk, p, Some(name))?;
+                            stale |= o.remade || o.failed || mtime(p).is_some_and(|m| m > pm);
+                        }
+                        walk.stack.pop();
+                        if !stale {
+                            let o = Outcome::default();
+                            walk.done.insert(name.to_string(), o);
+                            return Ok(o);
+                        }
+                    }
+                    walk.intermediates.push(name.to_string());
+                }
+                t
+            }
         };
         walk.stack.push(name.to_string());
         let mut failed = false;
@@ -238,7 +391,7 @@ impl Make {
             let needs = phony || !exists_before || any_remade || !newer.is_empty() || self.opts.always_make;
             if needs {
                 outcome.remade = true;
-                if let Err(e) = self.run_recipe(name, &rule.recipe, &normal, &newer, &order) {
+                if let Err(e) = self.run_recipe(name, &rule.recipe, &normal, &newer, &order, rule.stem.as_deref()) {
                     if self.opts.keep_going && matches!(e, RecipeError::Failed(_)) {
                         if let RecipeError::Failed(line) = e {
                             self.err(&line);
@@ -259,7 +412,7 @@ impl Make {
         if self.rules.get(".DEFAULT").is_some_and(|t| t.has_recipe) && own_mtime.is_none() {
             // TODO(milestone 2): `.DEFAULT` belongs to the implicit-rule search; this is the plain case.
             let recipe = self.rules.get(".DEFAULT").map(|t| t.recipe.clone()).unwrap_or_default();
-            return match self.run_recipe(name, &recipe, &[], &[], &[]) {
+            return match self.run_recipe(name, &recipe, &[], &[], &[], None) {
                 Ok(()) => Ok(Outcome { remade: true, ..Outcome::default() }),
                 Err(e) => Err(e.into_fatal()),
             };
@@ -281,6 +434,7 @@ impl Make {
         prereqs: &[String],
         newer: &[String],
         order: &[String],
+        stem: Option<&str>,
     ) -> Result<(), RecipeError> {
         self.auto.clear();
         self.auto.insert("@".into(), target.to_string());
@@ -289,7 +443,8 @@ impl Make {
         self.auto.insert("+".into(), prereqs.join(" "));
         self.auto.insert("?".into(), dedup(newer).join(" "));
         self.auto.insert("|".into(), dedup(order).join(" "));
-        self.auto.insert("*".into(), explicit_stem(target));
+        let stem = stem.map(String::from).unwrap_or_else(|| explicit_stem(&self.rules.suffixes, target));
+        self.auto.insert("*".into(), stem);
         self.auto.insert("%".into(), String::new());
         let result = self.run_lines(target, recipe);
         self.auto.clear();

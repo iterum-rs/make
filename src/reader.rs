@@ -2,7 +2,7 @@
 
 use crate::expand::{find_close, words};
 use crate::messages::{self, R};
-use crate::rules::RecipeLine;
+use crate::rules::{PatRule, RecipeLine};
 use crate::state::{Loc, Make};
 use crate::vars::{Flavor, Origin};
 
@@ -142,6 +142,8 @@ struct Cond {
 struct RuleCtx {
     targets: Vec<String>,
     id: usize,
+    /// Index into `Rules::patterns` when the rule is a pattern rule.
+    pat: Option<usize>,
 }
 
 #[derive(Default)]
@@ -522,6 +524,12 @@ impl Make {
 
     fn add_recipe_line(&mut self, ctx: &mut Ctx, loc: Loc, text: Option<String>) {
         let Some(rule) = ctx.rule.as_ref() else { return };
+        if let Some(i) = rule.pat {
+            if let (Some(text), Some(p)) = (text, self.rules.patterns.get_mut(i)) {
+                p.recipe.push(RecipeLine { loc, text });
+            }
+            return;
+        }
         let (id, targets) = (rule.id, rule.targets.clone());
         for t in targets {
             let tg = self.rules.entry(&t);
@@ -546,6 +554,44 @@ impl Make {
         }
     }
 
+    /// Store a pattern rule (an identical earlier one is replaced) and make it the current rule.
+    fn start_pattern(&mut self, ctx: &mut Ctx, rule: PatRule, inline: Option<String>) -> R<()> {
+        self.rules.next_rule_id += 1;
+        let id = self.rules.next_rule_id;
+        self.rules.patterns.retain(|p| !(p.targets == rule.targets && p.prereqs == rule.prereqs));
+        self.rules.patterns.push(rule);
+        let idx = self.rules.patterns.len() - 1;
+        ctx.rule = Some(RuleCtx { targets: Vec::new(), id, pat: Some(idx) });
+        if let Some(text) = inline {
+            if !text.is_empty() {
+                let loc = self.loc.clone().unwrap_or(Loc { file: String::new(), line: 0 });
+                self.add_recipe_line(ctx, loc, Some(text));
+            }
+        }
+        Ok(())
+    }
+
+    /// `.c.o` or `.c` with known suffixes, as the equivalent pattern rule.
+    fn suffix_rule(&self, t: &str) -> Option<PatRule> {
+        let sufs = &self.rules.suffixes;
+        if sufs.iter().any(|s| s == t) {
+            return Some(PatRule { targets: vec!["%".into()], prereqs: vec![format!("%{t}")], ..PatRule::default() });
+        }
+        for a in sufs {
+            if let Some(b) = t.strip_prefix(a.as_str()) {
+                if sufs.iter().any(|s| s == b) {
+                    return Some(PatRule {
+                        targets: vec![format!("%{b}")],
+                        prereqs: vec![format!("%{a}")],
+                        suffix: Some((a.clone(), b.to_string())),
+                        ..PatRule::default()
+                    });
+                }
+            }
+        }
+        None
+    }
+
     fn add_rule(&mut self, ctx: &mut Ctx, line: &str, joined: &str, colon: usize) -> R<()> {
         let lhs = &line[..colon];
         let after = &line[colon + 1..];
@@ -563,10 +609,7 @@ impl Make {
             // TODO(milestone 2): target-specific variables.
             return self.fail(|l, lab| messages::not_implemented(l, lab, "target-specific variables"));
         }
-        if find_top(prereq_raw, b':').is_some() {
-            // TODO(milestone 2): static pattern rules.
-            return self.fail(|l, lab| messages::not_implemented(l, lab, "static pattern rules"));
-        }
+        let static_split = find_top(prereq_raw, b':');
         let inline: Option<String> = semi.map(|p| {
             // The recipe text keeps its comments: take it from the line before comment stripping.
             let offset = line.len() - after.len() + p + 1;
@@ -574,7 +617,10 @@ impl Make {
         });
         let targets_s = self.expand(lhs)?;
         let targets: Vec<String> = words(&targets_s).into_iter().map(String::from).collect();
-        let prereq_s = self.expand(prereq_raw)?;
+        let (static_pat, prereq_s) = match static_split {
+            Some(c2) => (Some(self.expand(&prereq_raw[..c2])?.trim().to_string()), self.expand(&prereq_raw[c2 + 1..])?),
+            None => (None, self.expand(prereq_raw)?),
+        };
         let (normal_s, order_s) = match prereq_s.split_once('|') {
             Some((a, b)) => (a.to_string(), b.to_string()),
             None => (prereq_s.clone(), String::new()),
@@ -585,15 +631,60 @@ impl Make {
             ctx.rule = None;
             return Ok(());
         }
-        if targets.iter().chain(&normal).any(|t| t.contains('%')) {
-            // TODO(milestone 2): pattern and implicit rules.
-            return self.fail(|l, lab| messages::not_implemented(l, lab, "pattern rules"));
+        if static_pat.is_none() && targets.iter().any(|t| t.contains('%')) {
+            let rule = PatRule { targets, prereqs: normal, order_only: order, ..PatRule::default() };
+            return self.start_pattern(ctx, rule, inline);
+        }
+        if static_pat.is_none() && targets.len() == 1 && normal.is_empty() && order.is_empty() {
+            if let Some(rule) = self.suffix_rule(&targets[0]) {
+                return self.start_pattern(ctx, rule, inline);
+            }
         }
         self.rules.next_rule_id += 1;
         let id = self.rules.next_rule_id;
         let mut real = Vec::new();
         for t in &targets {
+            if let Some(pat) = &static_pat {
+                let Some(stem) = crate::expand::pat_stem(pat, t).map(String::from) else {
+                    if let Some(l) = &self.loc {
+                        self.err(&messages::static_mismatch(l, t));
+                    }
+                    continue;
+                };
+                let sub = |w: &String| w.replacen('%', &stem, 1);
+                let (n2, o2): (Vec<String>, Vec<String>) = (normal.iter().map(sub).collect(), order.iter().map(sub).collect());
+                let tg = self.rules.entry(t);
+                tg.prereqs.extend(n2);
+                tg.order_only.extend(o2);
+                tg.stem = Some(stem);
+                real.push(t.clone());
+                let default_unset = self.vars.get(".DEFAULT_GOAL").is_none_or(|v| v.value.is_empty());
+                if default_unset && (!t.starts_with('.') || t.contains('/')) {
+                    self.vars.set(".DEFAULT_GOAL", t.clone(), Flavor::Simple, Origin::Default);
+                }
+                continue;
+            }
             match t.as_str() {
+                ".SUFFIXES" => {
+                    if normal.is_empty() {
+                        self.rules.suffixes.clear();
+                    } else {
+                        self.rules.suffixes.extend(normal.iter().cloned());
+                    }
+                }
+                ".PRECIOUS" => {
+                    if normal.is_empty() {
+                        self.rules.precious_all = true;
+                    }
+                    self.rules.precious.extend(normal.iter().cloned());
+                }
+                ".INTERMEDIATE" => self.rules.intermediate.extend(normal.iter().cloned()),
+                ".SECONDARY" => {
+                    if normal.is_empty() {
+                        self.rules.secondary_all = true;
+                    }
+                    self.rules.secondary.extend(normal.iter().cloned());
+                }
                 ".PHONY" => self.rules.phony.extend(normal.iter().cloned()),
                 ".SILENT" => {
                     if normal.is_empty() {
@@ -608,7 +699,7 @@ impl Make {
                     self.rules.ignore.extend(normal.iter().cloned());
                 }
                 // Accepted without effect: nothing here depends on them yet.
-                ".SUFFIXES" | ".PRECIOUS" | ".INTERMEDIATE" | ".SECONDARY" | ".NOTINTERMEDIATE"
+                ".NOTINTERMEDIATE"
                 | ".DELETE_ON_ERROR" | ".ONESHELL" | ".POSIX" | ".NOTPARALLEL" | ".EXPORT_ALL_VARIABLES"
                 | ".LOW_RESOLUTION_TIME" => {
                     if t == ".EXPORT_ALL_VARIABLES" {
@@ -627,7 +718,7 @@ impl Make {
                 }
             }
         }
-        ctx.rule = Some(RuleCtx { targets: real, id });
+        ctx.rule = Some(RuleCtx { targets: real, id, pat: None });
         if let Some(text) = inline {
             let loc = self.loc.clone().unwrap_or(Loc { file: String::new(), line: 0 });
             let text = if text.is_empty() { None } else { Some(text) };

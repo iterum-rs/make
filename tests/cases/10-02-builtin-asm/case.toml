@@ -1,0 +1,2 @@
+description = "assembler rules, dry run"
+args = ["-n", "a.o", "b.o", "c.o"]

@@ -1,0 +1,2 @@
+description = "a pattern rule without recipe cancels the built-in one"
+args = ["-n", "a.o"]

@@ -1,0 +1,2 @@
+description = "built-in C rules, dry run"
+args = ["-n"]

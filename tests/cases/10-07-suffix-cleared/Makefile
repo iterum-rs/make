@@ -1,0 +1,2 @@
+.SUFFIXES:
+all: a.o

@@ -1,5 +1,6 @@
 //! iterum-make: a clean-room Rust rewrite of GNU make.
 
+pub mod builtin;
 pub mod cli;
 pub mod exec;
 pub mod expand;
@@ -14,34 +15,6 @@ use cli::CliError;
 use messages::{Fatal, R};
 use state::Make;
 use vars::{Flavor, Origin};
-
-/// Variables GNU make defines by default (a subset: only what explicit rules and recipes commonly use).
-const DEFAULT_VARS: &[(&str, &str)] = &[
-    ("AR", "ar"),
-    ("ARFLAGS", "-rv"),
-    ("AS", "as"),
-    ("CC", "cc"),
-    ("CXX", "g++"),
-    ("CPP", "$(CC) -E"),
-    ("FC", "f77"),
-    ("GET", "get"),
-    ("LD", "ld"),
-    ("LEX", "lex"),
-    ("LINT", "lint"),
-    ("M2C", "m2c"),
-    ("PC", "pc"),
-    ("YACC", "yacc"),
-    ("MAKEINFO", "makeinfo"),
-    ("TEX", "tex"),
-    ("TEXI2DVI", "texi2dvi"),
-    ("WEAVE", "weave"),
-    ("CWEAVE", "cweave"),
-    ("TANGLE", "tangle"),
-    ("CTANGLE", "ctangle"),
-    ("RM", "rm -f"),
-    ("CO", "co"),
-    ("OBJC", "cc"),
-];
 
 /// Entry point: returns the process exit status.
 pub fn run(argv: Vec<String>) -> i32 {
@@ -139,10 +112,9 @@ impl Make {
             self.vars.set_export(&k, true);
         }
         if !self.opts.no_builtin_vars {
-            for (k, v) in DEFAULT_VARS {
+            for (k, v) in builtin::VARS {
                 self.vars.set(k, (*v).to_string(), Flavor::Recursive, Origin::Default);
             }
-            self.vars.set("COFLAGS", String::new(), Flavor::Recursive, Origin::Default);
         }
         let argv0 = self.argv0.clone();
         self.set_builtin("MAKE", &argv0, Origin::Default);
@@ -168,6 +140,29 @@ impl Make {
                 self.vars.set_export(&name, true);
             }
         }
+        Ok(())
+    }
+
+    fn load_builtin_rules(&mut self) -> R<()> {
+        if self.opts.no_builtin_rules {
+            return Ok(());
+        }
+        let defaults: Vec<String> = builtin::SUFFIXES.iter().map(|s| (*s).to_string()).collect();
+        self.rules.suffixes = defaults.clone();
+        self.read_text("<builtin>", builtin::RULES, 1)?;
+        for r in &mut self.rules.patterns {
+            for l in &mut r.recipe {
+                l.loc.line = 0;
+            }
+            if let ([t], [p]) = (r.targets.as_slice(), r.prereqs.as_slice()) {
+                let src = p.strip_prefix('%').filter(|x| defaults.iter().any(|d| d == x));
+                let dst = t.strip_prefix('%').filter(|x| x.is_empty() || defaults.iter().any(|d| d == x));
+                if let (Some(a), Some(b)) = (src, dst) {
+                    r.suffix = Some((a.to_string(), b.to_string()));
+                }
+            }
+        }
+        self.loc = None;
         Ok(())
     }
 
@@ -236,6 +231,7 @@ impl Make {
 
     fn main_flow(&mut self) -> R<i32> {
         self.init_variables()?;
+        self.load_builtin_rules()?;
         let explicit = !self.opts.files.is_empty();
         let files: Vec<String> = if explicit {
             self.opts.files.clone()

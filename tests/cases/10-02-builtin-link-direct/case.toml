@@ -1,0 +1,2 @@
+description = "built-in %: %.c linking"
+args = ["-n", "prog2", "prog3", "x"]
