@@ -1,0 +1,2 @@
+description = "phony target without a rule acts as an empty rule"
+args = []

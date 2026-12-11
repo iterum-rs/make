@@ -1,0 +1,2 @@
+description = "double-colon pattern rule is terminal: its prerequisites are never chained"
+args = []

@@ -83,6 +83,8 @@ pub struct Walk {
     mentioned: HashSet<String>,
     /// Targets whose recipe came from an implicit rule.
     implicit: HashSet<String>,
+    /// Prerequisites an `::` pattern rule took as they are: a recipe-less explicit rule gets no implicit search.
+    no_implicit: HashSet<String>,
     /// Intermediate files that were made, in order.
     intermediates: Vec<String>,
 }
@@ -214,13 +216,17 @@ impl Make {
     /// exist or can be made.
     fn find_implicit(&mut self, walk: &Walk, name: &str, depth: usize, seen: &mut Vec<String>) -> Option<Chosen> {
         // Rules whose prerequisites exist (or are mentioned) win over rules needing a chain of intermediates.
-        match self.search_implicit(walk, name, depth, seen, false) {
-            Some(c) => Some(c),
-            None => self.search_implicit(walk, name, depth, seen, true),
+        // Last resort: a prerequisite only named as a prerequisite elsewhere still makes a rule applicable.
+        for mode in 0..3 {
+            if let Some(c) = self.search_implicit(walk, name, depth, seen, mode) {
+                return Some(c);
+            }
         }
+        None
     }
 
-    fn search_implicit(&mut self, walk: &Walk, name: &str, depth: usize, seen: &mut Vec<String>, chain: bool) -> Option<Chosen> {
+    fn search_implicit(&mut self, walk: &Walk, name: &str, depth: usize, seen: &mut Vec<String>, mode: u8) -> Option<Chosen> {
+        let chain = mode >= 1;
         if depth > 6 || seen.iter().any(|s| s == name) {
             return None;
         }
@@ -230,11 +236,21 @@ impl Make {
             None => ("", name),
         };
         let mut best: Option<Chosen> = None;
+        // A name some ordinary implicit target matches never falls back to a non-terminal match-anything rule.
+        let typed = (0..self.rules.patterns.len()).any(|i| {
+            self.rule_enabled(i)
+                && self.rules.patterns[i].targets.iter().any(|tp| {
+                    tp != "%" && crate::expand::pat_stem(tp, if tp.contains('/') { name } else { base }).is_some()
+                })
+        });
         for i in 0..self.rules.patterns.len() {
             if !self.rule_enabled(i) {
                 continue;
             }
             let rule = self.rules.patterns[i].clone();
+            if typed && !rule.terminal && rule.targets.iter().all(|t| t == "%") {
+                continue;
+            }
             for tp in &rule.targets {
                 let slash = tp.contains('/');
                 let subject = if slash { name } else { base };
@@ -255,8 +271,10 @@ impl Make {
                 let mut ok = true;
                 for p in &prereqs {
                     let reachable = mtime(p).is_some()
-                        || walk.mentioned.contains(p)
-                        || (chain && self.find_implicit(walk, p, depth + 1, seen).is_some());
+                        || self.rules.get(p).is_some()
+                        || (mode == 2 && walk.mentioned.contains(p))
+                        || self.rules.phony.contains(p)
+                        || (chain && !rule.terminal && self.find_implicit(walk, p, depth + 1, seen).is_some());
                     if !reachable {
                         ok = false;
                         break;
@@ -292,6 +310,9 @@ impl Make {
             walk.mentioned.insert(n.clone());
             walk.mentioned.extend(t.prereqs.iter().cloned());
             walk.mentioned.extend(t.order_only.iter().cloned());
+            for d in &t.dc {
+                walk.mentioned.extend(d.prereqs.iter().chain(d.order_only.iter()).cloned());
+            }
         }
     }
 
@@ -384,12 +405,12 @@ impl Make {
         let explicit = self.rules.get(name).cloned();
         let has_recipe = explicit.as_ref().is_some_and(|r| r.has_recipe);
         let mut chosen = None;
-        if !has_recipe && !phony {
+        if !has_recipe && !phony && !((explicit.is_some() || own_mtime.is_none()) && walk.no_implicit.contains(name)) {
             chosen = self.find_implicit(walk, name, 0, &mut Vec::new());
         }
         let mut n_impl = 0usize;
         let rule = match (explicit, chosen) {
-            (None, None) => {
+            (None, None) if !phony => {
                 let o = self.update_without_rule(name, needed_by, own_mtime)?;
                 walk.done.insert(name.to_string(), o);
                 return Ok(o);
@@ -399,6 +420,9 @@ impl Make {
                 let mut t = e.unwrap_or_default();
                 let pr = &self.rules.patterns[c.rule];
                 n_impl = c.prereqs.len();
+                if pr.terminal {
+                    walk.no_implicit.extend(c.prereqs.iter().chain(c.order.iter()).cloned());
+                }
                 let mut prereqs = c.prereqs.clone();
                 prereqs.extend(t.prereqs.iter().cloned());
                 let mut order = c.order.clone();

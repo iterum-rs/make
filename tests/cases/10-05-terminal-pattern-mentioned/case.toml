@@ -1,0 +1,2 @@
+description = "terminal rule applies to a prerequisite that is an explicit target"
+args = []

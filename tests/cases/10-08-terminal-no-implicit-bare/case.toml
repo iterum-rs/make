@@ -1,0 +1,2 @@
+description = "mention-only prerequisite of a terminal rule gets no implicit search"
+args = []
