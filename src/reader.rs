@@ -689,6 +689,7 @@ impl Make {
                     }
                     self.rules.precious.extend(normal.iter().cloned());
                 }
+                ".DELETE_ON_ERROR" => self.rules.delete_on_error = true,
                 ".INTERMEDIATE" => self.rules.intermediate.extend(normal.iter().cloned()),
                 ".SECONDARY" => {
                     if normal.is_empty() {
@@ -711,7 +712,7 @@ impl Make {
                 }
                 // Accepted without effect: nothing here depends on them yet.
                 ".NOTINTERMEDIATE"
-                | ".DELETE_ON_ERROR" | ".ONESHELL" | ".POSIX" | ".NOTPARALLEL" | ".EXPORT_ALL_VARIABLES"
+                | ".ONESHELL" | ".POSIX" | ".NOTPARALLEL" | ".EXPORT_ALL_VARIABLES"
                 | ".LOW_RESOLUTION_TIME" => {
                     if t == ".EXPORT_ALL_VARIABLES" {
                         self.vars.export_all = true;

@@ -62,6 +62,7 @@ pub struct Rules {
     pub intermediate: HashSet<String>,
     pub secondary: HashSet<String>,
     pub secondary_all: bool,
+    pub delete_on_error: bool,
 }
 
 impl Rules {

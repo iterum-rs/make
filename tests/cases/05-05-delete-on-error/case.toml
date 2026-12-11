@@ -1,0 +1,3 @@
+description = ".DELETE_ON_ERROR with -k"
+args = ["-k"]
+compare_tree = true

@@ -397,20 +397,42 @@ impl Make {
             if needs {
                 outcome.remade = true;
                 if let Err(e) = self.run_recipe(name, &rule.recipe, &normal, &newer, &order, rule.stem.as_deref()) {
+                    let deleted = if matches!(e, RecipeError::Failed(_)) { self.delete_on_error(name, own_mtime) } else { None };
                     if self.opts.keep_going && matches!(e, RecipeError::Failed(_)) {
                         if let RecipeError::Failed(line) = e {
                             self.err(&line);
                         }
+                        if let Some(d) = deleted {
+                            self.err(&d);
+                        }
                         outcome.failed = true;
                         outcome.own_failure = true;
                     } else {
-                        return Err(e.into_fatal());
+                        let mut f = e.into_fatal();
+                        if let Some(d) = deleted {
+                            f.0.push('\n');
+                            f.0.push_str(&d);
+                        }
+                        return Err(f);
                     }
                 }
             }
         }
         walk.done.insert(name.to_string(), outcome);
         Ok(outcome)
+    }
+
+    /// `.DELETE_ON_ERROR`: remove a target a failed recipe left modified; returns the message to print.
+    fn delete_on_error(&mut self, name: &str, before: Option<SystemTime>) -> Option<String> {
+        if !self.rules.delete_on_error || self.rules.phony.contains(name) || self.rules.precious_all || self.rules.precious.contains(name) {
+            return None;
+        }
+        let now = mtime(name)?;
+        if before == Some(now) || self.opts.dry_run {
+            return None;
+        }
+        std::fs::remove_file(name).ok()?;
+        Some(format!("{}: *** Deleting file '{name}'", self.label()))
     }
 
     /// Double-colon target: every rule is considered on its own (manual 4.13).
