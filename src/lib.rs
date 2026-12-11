@@ -473,6 +473,7 @@ impl Make {
         if restarted {
             self.opts.always_make = false;
         }
+        self.check_not_intermediate()?;
         let stop = self.remake_makefiles()?;
         self.opts.always_make = always;
         if stop {

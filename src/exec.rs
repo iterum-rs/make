@@ -596,22 +596,23 @@ impl Make {
         }
     }
 
+    /// `.NOTINTERMEDIATE` clashes, reported once the makefiles are read.
+    pub fn check_not_intermediate(&self) -> R<()> {
+        if self.rules.notintermediate_all && self.rules.secondary_all {
+            return Err(messages::not_intermediate_secondary(&self.label()));
+        }
+        for (list, what) in [(&self.rules.intermediate_order, ".INTERMEDIATE"), (&self.rules.secondary_order, ".SECONDARY")] {
+            if let Some(f) = list.iter().find(|f| self.rules.notintermediate.contains(*f)) {
+                return Err(messages::both_not_intermediate(&self.label(), f, what));
+            }
+        }
+        Ok(())
+    }
+
     /// Update every goal in turn. Returns the exit status.
     pub fn update_goals(&mut self, goals: &[String]) -> R<i32> {
         let mut walk = Walk::default();
         self.fill_mentioned(&mut walk);
-        if self.rules.notintermediate_all && self.rules.secondary_all {
-            return Err(messages::not_intermediate_secondary(&self.label()));
-        }
-        let mut ni: Vec<&String> = self.rules.notintermediate.iter().collect();
-        ni.sort();
-        for f in ni {
-            for (set, what) in [(&self.rules.intermediate, ".INTERMEDIATE"), (&self.rules.secondary, ".SECONDARY")] {
-                if set.contains(f) {
-                    return Err(messages::both_not_intermediate(&self.label(), f, what));
-                }
-            }
-        }
         let mut status = 0;
         let mut question_hit = false;
         let mut goals: Vec<String> = goals.to_vec();

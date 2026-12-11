@@ -972,12 +972,16 @@ impl Make {
                 }
                 ".DELETE_ON_ERROR" => self.rules.delete_on_error = true,
                 ".SECONDEXPANSION" => self.rules.second_expansion = true,
-                ".INTERMEDIATE" => self.rules.intermediate.extend(normal.iter().cloned()),
+                ".INTERMEDIATE" => {
+                    self.rules.intermediate.extend(normal.iter().cloned());
+                    self.rules.intermediate_order.extend(normal.iter().cloned());
+                }
                 ".SECONDARY" => {
                     if normal.is_empty() {
                         self.rules.secondary_all = true;
                     }
                     self.rules.secondary.extend(normal.iter().cloned());
+                    self.rules.secondary_order.extend(normal.iter().cloned());
                 }
                 ".PHONY" => self.rules.phony.extend(normal.iter().cloned()),
                 ".SILENT" => {

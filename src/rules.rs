@@ -90,6 +90,9 @@ pub struct Rules {
     pub precious: HashSet<String>,
     pub precious_all: bool,
     pub intermediate: HashSet<String>,
+    /// `.INTERMEDIATE` and `.SECONDARY` names in the order they were given.
+    pub intermediate_order: Vec<String>,
+    pub secondary_order: Vec<String>,
     pub secondary: HashSet<String>,
     pub secondary_all: bool,
     /// Files and target patterns named by `.NOTINTERMEDIATE` (all files when `notintermediate_all`).
