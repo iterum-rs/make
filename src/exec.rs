@@ -631,7 +631,7 @@ impl Make {
                 }
             }
         }
-        let made = if self.questioning() { Vec::new() } else { std::mem::take(&mut walk.intermediates) };
+        let made = if self.questioning() || self.opts.touch { Vec::new() } else { std::mem::take(&mut walk.intermediates) };
         let gone: Vec<String> = made
             .into_iter()
             .filter(|f| {
@@ -866,7 +866,7 @@ impl Make {
                     return Ok(o);
                 }
             }
-            if own_mtime.is_none() && needed_by.is_some() && (named || (implicit_inter && !secondary)) && !keep {
+            if own_mtime.is_none() && (needed_by.is_some() && (named || implicit_inter) && !secondary) && !keep {
                 walk.intermediates.push(name.to_string());
             }
         }
