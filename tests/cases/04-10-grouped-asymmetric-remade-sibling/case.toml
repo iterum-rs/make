@@ -1,0 +1,3 @@
+description = "4.10 &: a sibling remade by another group makes the target stale"
+args = ["c", "a"]
+compare_tree = true

@@ -1093,7 +1093,9 @@ impl Make {
                         continue;
                     }
                     siblings.push(m.clone());
-                    if walk.done.contains_key(&m) {
+                    if let Some(o) = walk.done.get(&m) {
+                        // Made through another group in this run: that counts as a prerequisite remade.
+                        group_needs |= o.remade && !o.failed;
                         continue;
                     }
                     let mt_m = self.mt(&m);
