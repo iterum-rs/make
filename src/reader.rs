@@ -170,6 +170,20 @@ pub fn strip_comment(s: &str) -> String {
             i += 2;
         } else if b[i] == b'#' {
             break;
+        } else if b[i] == b'$' && matches!(b.get(i + 1), Some(b'(' | b'{')) {
+            // A `#` inside a variable reference or function call is not a comment.
+            let open = b[i + 1];
+            let close = if open == b'(' { b')' } else { b'}' };
+            match crate::expand::find_close(s, i + 2, open, close) {
+                Some(end) => {
+                    out.push_str(&s[i..=end]);
+                    i = end + 1;
+                }
+                None => {
+                    out.push('$');
+                    i += 1;
+                }
+            }
         } else {
             let ch = s[i..].chars().next().unwrap_or(' ');
             out.push(ch);

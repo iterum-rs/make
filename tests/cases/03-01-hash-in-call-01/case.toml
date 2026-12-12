@@ -1,0 +1,2 @@
+description = "a hash inside a function call is not a comment"
+args = []

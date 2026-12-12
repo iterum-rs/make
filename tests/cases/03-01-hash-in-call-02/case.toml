@@ -1,0 +1,2 @@
+description = "an escaped hash inside a call keeps its backslash"
+args = []
