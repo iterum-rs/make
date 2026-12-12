@@ -1,0 +1,2 @@
+description = "each rule line is second-expanded on its own; $<, $^, $+, $| hold what earlier lines gave"
+args = ["foo"]

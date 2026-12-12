@@ -1,0 +1,2 @@
+description = "a bar produced by expansion is a target when the line has an order-only part"
+args = ["foo"]

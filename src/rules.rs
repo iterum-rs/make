@@ -36,6 +36,21 @@ pub struct Target {
     pub group: Option<usize>,
     /// A prerequisite list of this target holds `.WAIT`: it is never shuffled.
     pub wait: bool,
+    /// The prerequisite lists of the single-colon rule lines naming this target, in makefile order.
+    pub lines: Vec<DepLine>,
+}
+
+/// One rule line's prerequisites, kept apart for the second expansion (each line sees the earlier ones).
+#[derive(Clone, Debug, Default)]
+pub struct DepLine {
+    /// Id of the rule line (matches `Target::recipe_rule` for the line that has the recipe).
+    pub id: usize,
+    pub normal: Vec<String>,
+    pub order: Vec<String>,
+    /// The line was read after `.SECONDEXPANSION`: its words are expanded again when used.
+    pub deferred: bool,
+    /// Stem of a static pattern rule line.
+    pub stem: Option<String>,
 }
 
 /// A target-specific or pattern-specific variable assignment (name and value unexpanded).
@@ -122,7 +137,9 @@ pub struct Rules {
 
 impl Target {
     /// Add the prerequisites of one rule line, in declared order.
-    pub fn add_deps(&mut self, normal: Vec<String>, order: Vec<String>) {
+    pub fn add_deps(&mut self, line: DepLine) {
+        let (normal, order) = (line.normal.clone(), line.order.clone());
+        self.lines.push(line);
         self.prereqs.extend(normal);
         let at = self.prereqs.len();
         self.oo_at.extend(std::iter::repeat_n(at, order.len()));

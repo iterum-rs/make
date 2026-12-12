@@ -1,0 +1,2 @@
+description = "the rule line with the recipe is expanded first; later lines see its prerequisites"
+args = ["foo"]

@@ -2,7 +2,7 @@
 
 use crate::expand::{find_close, words};
 use crate::messages::{self, R};
-use crate::rules::{DcRule, PatRule, RecipeLine, TVar};
+use crate::rules::{DcRule, DepLine, PatRule, RecipeLine, TVar};
 use crate::state::{Loc, Make};
 use crate::vars::{Flavor, Origin};
 
@@ -886,7 +886,7 @@ impl Make {
             Some(c2) => (Some(norm_name(self.expand(&prereq_raw[..c2])?.trim())), self.expand(&prereq_raw[c2 + 1..])?),
             None => (None, self.expand(prereq_raw)?),
         };
-        let (normal_s, order_s) = match prereq_s.split_once('|') {
+        let (normal_s, order_s) = match split_bar(&prereq_s) {
             Some((a, b)) => (a.to_string(), b.to_string()),
             None => (prereq_s.clone(), String::new()),
         };
@@ -931,9 +931,10 @@ impl Make {
                 if self.rules.get(t).is_some_and(|tg| !tg.dc.is_empty()) {
                     return self.fail(|l, lab| messages::mixed_colons(l, lab, t));
                 }
+                let sx = self.rules.second_expansion;
                 let tg = self.rules.entry(t);
                 tg.single = true;
-                tg.add_deps(n2, o2);
+                tg.add_deps(DepLine { id, normal: n2, order: o2, deferred: sx, stem: Some(stem.clone()) });
                 tg.stem = Some(stem);
                 real.push(t.clone());
                 let default_unset = self.vars.get(".DEFAULT_GOAL").is_none_or(|v| v.value.is_empty());
@@ -1029,6 +1030,7 @@ impl Make {
                     if self.rules.get(t).is_some_and(|tg| if double { tg.single } else { !tg.dc.is_empty() }) {
                         return self.fail(|l, lab| messages::mixed_colons(l, lab, t));
                     }
+                    let sx = self.rules.second_expansion;
                     let tg = self.rules.entry(t);
                     tg.single |= !double;
                     tg.wait |= had_wait;
@@ -1036,7 +1038,7 @@ impl Make {
                         let group = grouped.then(|| (id, targets.clone()));
                         tg.dc.push(DcRule { prereqs: normal.clone(), order_only: order.clone(), recipe: Vec::new(), group });
                     } else {
-                        tg.add_deps(normal.clone(), order.clone());
+                        tg.add_deps(DepLine { id, normal: normal.clone(), order: order.clone(), deferred: sx, stem: None });
                     }
                     real.push(t.clone());
                     let default_unset = self.vars.get(".DEFAULT_GOAL").is_none_or(|v| v.value.is_empty());
@@ -1111,6 +1113,23 @@ pub fn split_eq_args(s: &str) -> Option<(String, String, bool)> {
     let b = parts.pop()?;
     let a = parts.pop()?;
     Some((a, b, extra))
+}
+
+/// Split a prerequisite list at its first `|` outside a `$(...)` / `${...}` reference.
+fn split_bar(s: &str) -> Option<(&str, &str)> {
+    let mut depth = 0usize;
+    let mut prev = '\0';
+    for (i, c) in s.char_indices() {
+        if (c == '(' || c == '{') && (depth > 0 || prev == '$') {
+            depth += 1;
+        } else if (c == ')' || c == '}') && depth > 0 {
+            depth -= 1;
+        } else if c == '|' && depth == 0 {
+            return Some((&s[..i], &s[i + 1..]));
+        }
+        prev = c;
+    }
+    None
 }
 
 /// Split a prerequisite list on blanks, keeping `$(...)` / `${...}` references (still unexpanded after the

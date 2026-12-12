@@ -1,0 +1,2 @@
+description = "static pattern rules: $* is the stem, $< $^ $? start empty, lines merge with explicit ones"
+args = ["foo.o", "bar.o"]

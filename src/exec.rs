@@ -775,6 +775,7 @@ impl Make {
                     }
                     m.prereqs.extend(t.prereqs.iter().cloned());
                     m.order_only.extend(t.order_only.iter().cloned());
+                    m.lines.extend(t.lines.iter().cloned());
                     if !r2.has_recipe {
                         m.recipe = t.recipe.clone();
                         m.has_recipe = t.has_recipe;
@@ -1235,6 +1236,111 @@ impl Make {
     /// Second expansion of prerequisite lists (manual 3.9), within the automatic variables `$@` and `$*`.
     /// The first `skip` normal prerequisites (from an implicit rule) were already expanded.
     fn second_expand(&mut self, name: &str, rule: &mut crate::rules::Target, skip: usize) -> R<()> {
+        let n_norm: usize = rule.lines.iter().map(|l| l.normal.len()).sum();
+        let n_ord: usize = rule.lines.iter().map(|l| l.order.len()).sum();
+        let consistent = !rule.lines.is_empty()
+            && skip + n_norm == rule.prereqs.len()
+            && n_ord <= rule.order_only.len()
+            && rule.oo_at.len() == rule.order_only.len();
+        if consistent {
+            self.second_expand_lines(name, rule, skip, rule.order_only.len() - n_ord)
+        } else {
+            self.second_expand_flat(name, rule, skip)
+        }
+    }
+
+    /// Expand a list word by word; `$|` is the "order-only" split point only when `split` is set.
+    fn expand_list(&mut self, list: &[String], split: bool) -> R<(Vec<String>, Vec<String>)> {
+        let (mut normal, mut spill) = (Vec::new(), Vec::new());
+        let mut after_bar = false;
+        for w in list {
+            let words: Vec<String> = if w.contains('$') {
+                let e = self.expand(w)?;
+                crate::expand::words(&e).into_iter().map(crate::reader::norm_name).collect()
+            } else {
+                vec![w.clone()]
+            };
+            for x in words {
+                if split && x == "|" && w.contains('$') {
+                    after_bar = true;
+                } else if after_bar {
+                    spill.push(x);
+                } else {
+                    normal.push(x);
+                }
+            }
+        }
+        Ok((normal, spill))
+    }
+
+    /// Second expansion rule line by line (manual 3.9): the line with the recipe goes first, then the others in
+    /// makefile order, and `$<`, `$^`, `$+`, `$|` hold what the lines already expanded produced.
+    fn second_expand_lines(&mut self, name: &str, rule: &mut crate::rules::Target, skip: usize, skip_o: usize) -> R<()> {
+        let default_stem = rule.stem.clone().unwrap_or_else(|| explicit_stem(&self.rules.suffixes, name));
+        let rid = rule.recipe_rule;
+        let lines = std::mem::take(&mut rule.lines);
+        let first = lines.iter().filter(|l| rid != 0 && l.id == rid);
+        let ordered: Vec<&crate::rules::DepLine> = first.chain(lines.iter().filter(|l| rid == 0 || l.id != rid)).collect();
+        let mut new_n: Vec<String> = rule.prereqs[..skip].to_vec();
+        let mut new_o: Vec<String> = rule.order_only[..skip_o].to_vec();
+        let mut new_at: Vec<usize> = rule.oo_at[..skip_o].to_vec();
+        let (mut acc_n, mut acc_o): (Vec<String>, Vec<String>) = (Vec::new(), Vec::new());
+        let mut result = Ok(());
+        for l in ordered {
+            let has = |v: &[String]| v.iter().any(|w| w.contains('$'));
+            let (ln, lo) = if l.deferred && (has(&l.normal) || has(&l.order)) {
+                let uniq = |v: &[String]| {
+                    let mut seen: Vec<&String> = Vec::new();
+                    for w in v {
+                        if !seen.contains(&w) {
+                            seen.push(w);
+                        }
+                    }
+                    seen.into_iter().cloned().collect::<Vec<_>>().join(" ")
+                };
+                for k in ["?", "%"] {
+                    self.auto.insert(k.into(), String::new());
+                }
+                self.auto.insert("@".into(), name.to_string());
+                self.auto.insert("*".into(), l.stem.clone().unwrap_or_else(|| default_stem.clone()));
+                self.auto.insert("<".into(), acc_n.first().cloned().unwrap_or_default());
+                self.auto.insert("^".into(), uniq(&acc_n));
+                self.auto.insert("+".into(), acc_n.join(" "));
+                self.auto.insert("|".into(), uniq(&acc_o));
+                let r = self.expand_list(&l.normal, l.order.is_empty()).and_then(|(n, mut spill)| {
+                    let (o, _) = self.expand_list(&l.order, false)?;
+                    spill.extend(o);
+                    Ok((n, spill))
+                });
+                match r {
+                    Ok(v) => v,
+                    Err(e) => {
+                        result = Err(e);
+                        break;
+                    }
+                }
+            } else {
+                (l.normal.clone(), l.order.clone())
+            };
+            new_n.extend(ln.iter().cloned());
+            acc_n.extend(ln);
+            for o in lo {
+                new_o.push(o.clone());
+                new_at.push(new_n.len());
+                acc_o.push(o);
+            }
+        }
+        self.auto.clear();
+        rule.lines = lines;
+        if result.is_ok() {
+            rule.prereqs = new_n;
+            rule.order_only = new_o;
+            rule.oo_at = new_at;
+        }
+        result
+    }
+
+    fn second_expand_flat(&mut self, name: &str, rule: &mut crate::rules::Target, skip: usize) -> R<()> {
         let has = |v: &[String]| v.iter().any(|w| w.contains('$'));
         if !has(&rule.prereqs[skip.min(rule.prereqs.len())..]) && !has(&rule.order_only) {
             return Ok(());
