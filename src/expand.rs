@@ -590,11 +590,23 @@ impl Make {
                 if si == 0 {
                     return self.fail(messages::wordlist_zero);
                 }
-                let ws = words(&a[2]);
-                if si > ei || si as usize > ws.len() {
+                // The result is a slice of the text: the blanks between the words kept are not touched.
+                let text = a[2].as_str();
+                let spans: Vec<(usize, usize)> = text
+                    .split(|c: char| c.is_ascii_whitespace())
+                    .scan(0usize, |pos, w| {
+                        let start = *pos;
+                        *pos += w.len() + 1;
+                        Some((start, w))
+                    })
+                    .filter(|(_, w)| !w.is_empty())
+                    .map(|(st, w)| (st, st + w.len()))
+                    .collect();
+                if si > ei || si as usize > spans.len() {
                     String::new()
                 } else {
-                    ws[si as usize - 1..(ei as usize).min(ws.len())].join(" ")
+                    let last = (ei as usize).min(spans.len());
+                    text[spans[si as usize - 1].0..spans[last - 1].1].to_string()
                 }
             }
             "words" => words(&a[0]).len().to_string(),

@@ -1,0 +1,5 @@
+$(info [$(wordlist 1,2,a   b  c)])
+$(info [$(wordlist 2,3,  a   b  c  )])
+$(info [$(wordlist 1,9,a   b  c  )])
+$(info [$(wordlist 2,2,a   b  c)])
+$(info [$(wordlist 1,3,a	b	c)])
