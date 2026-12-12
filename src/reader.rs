@@ -330,7 +330,9 @@ impl Make {
         if path != "-" && std::fs::metadata(path).is_ok_and(|m| m.is_dir()) {
             return Ok(Err(crate::Fatal(format!("{}: *** {path}: Is a directory.  Stop.", self.label()))));
         }
+        let hold: Option<std::fs::File>;
         let (bytes, path) = if path == "-" {
+            hold = None;
             // GNU copies standard input to a temporary file and names that file in messages. A restarted run
             // gets the text (and the name) from the run that read it, since standard input is used up.
             use std::io::Read;
@@ -361,8 +363,16 @@ impl Make {
             self.stdin_makefile = Some((name.clone(), b.clone()));
             (b, name)
         } else {
-            (std::fs::read(path)?, path.to_string())
+            // The file stays open while it is read, nested includes included, so that GNU make's descriptor
+            // limit applies to a makefile that includes itself.
+            use std::io::Read;
+            let mut f = std::fs::File::open(path)?;
+            let mut b = Vec::new();
+            f.read_to_end(&mut b)?;
+            hold = Some(f);
+            (b, path.to_string())
         };
+        let _hold = hold;
         let path = path.as_str();
         self.makefiles_read.push(path.to_string());
         let text = String::from_utf8_lossy(&bytes).into_owned();
@@ -699,6 +709,9 @@ impl Make {
                             Some(c) => {
                                 match self.read_makefile_as(&c, Some(&f)) {
                                     Ok(r) => r?,
+                                    Err(e) if e.raw_os_error() == Some(24) => {
+                                        return self.fail(|l, lab| messages::fatal(l, lab, "Too many open files"));
+                                    }
                                     Err(e) => {
                                         self.include_reasons.insert(f.clone(), messages::io_reason(&e));
                                         if let Some(l) = &here {

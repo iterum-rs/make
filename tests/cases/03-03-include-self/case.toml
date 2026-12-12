@@ -1,0 +1,2 @@
+description = "3.3 a makefile that includes itself stops when the open-file limit is reached"
+args = ["all"]
