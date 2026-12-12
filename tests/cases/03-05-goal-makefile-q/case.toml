@@ -1,0 +1,3 @@
+description = "3.5 -q on a makefile named as a goal that is out of date"
+args = ["-q", "inc.mk"]
+compare_tree = true

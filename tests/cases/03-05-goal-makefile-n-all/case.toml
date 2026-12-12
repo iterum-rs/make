@@ -1,0 +1,3 @@
+description = "3.5 -n with the makefile among other goals"
+args = ["-n", "all", "inc.mk"]
+compare_tree = true

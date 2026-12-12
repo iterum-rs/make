@@ -1,0 +1,3 @@
+description = "3.5 Under -n a remade makefile prerequisite counts as done"
+args = ["-n"]
+compare_tree = true

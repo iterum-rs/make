@@ -80,6 +80,8 @@ pub struct Make {
     pub old_files: HashSet<String>,
     /// Recipe lines skipped by `-t` while running the current recipe (and blank ones).
     pub touch_skipped: u32,
+    /// Makefiles brought up to date before the goals: they count as done when the goals are examined.
+    pub makefiles_done: Vec<(String, crate::exec::Outcome)>,
     /// The command being run has a `-` prefix: under `.POSIX` its shell does not get `-e`.
     pub dash_prefix: bool,
     /// The goals come from the default goal, not from the command line.
@@ -132,6 +134,7 @@ impl Make {
             new_files: HashSet::new(),
             old_files: HashSet::new(),
             touch_skipped: 0,
+            makefiles_done: Vec::new(),
             dash_prefix: false,
             default_goal_run: false,
             trace_reason: None,

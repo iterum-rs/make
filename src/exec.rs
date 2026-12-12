@@ -634,17 +634,24 @@ impl Make {
     pub fn remake_makefile(&mut self, name: &str) -> R<Outcome> {
         let mut walk = Walk::default();
         self.fill_mentioned(&mut walk);
-        // Makefiles are remade for real even under -n and -q (manual 9.3).
+        // Makefiles are remade for real even under -n, -q and -t (manual 3.5), unless one is also a goal:
+        // then the options apply to it.
+        let is_goal = self.opts.goals.iter().any(|g| crate::reader::norm_name(g) == name);
         let (dry, question, touch) = (self.opts.dry_run, self.opts.question, self.opts.touch);
-        self.opts.dry_run = false;
-        self.opts.question = false;
-        self.opts.touch = false;
+        if !is_goal {
+            self.opts.dry_run = false;
+            self.opts.question = false;
+            self.opts.touch = false;
+        }
         let ran = self.ran;
         let r = self.update(&mut walk, name, None);
         self.opts.dry_run = dry;
         self.opts.question = question;
         self.opts.touch = touch;
         self.ran = ran;
+        if let Ok(o) = &r {
+            self.makefiles_done.push((name.to_string(), *o));
+        }
         r
     }
 
@@ -687,6 +694,11 @@ impl Make {
         self.fill_mentioned(&mut walk);
         let mut status = 0;
         let mut question_hit = false;
+        for (n, o) in &self.makefiles_done {
+            if !o.failed {
+                walk.done.insert(n.clone(), *o);
+            }
+        }
         let mut goals: Vec<String> = goals.to_vec();
         if let (Some(mode), false) = (self.opts.shuffle.clone(), self.rules.notparallel_all) {
             shuffle_slice(&mut goals, &mode, "");

@@ -300,7 +300,7 @@ impl Make {
             let _ = self.mt_public(&f);
             if self.remakes(&f) {
                 let o = self.remake_makefile(&f)?;
-                restart |= o.remade && !o.failed;
+                restart |= o.remade && !o.failed && !self.simulated_goal(&f);
             }
         }
         let missing = std::mem::take(&mut self.missing_includes);
@@ -339,7 +339,7 @@ impl Make {
                     this_failed = true;
                     reports.push(messages::failed_remake(&loc, &name));
                 } else if o.remade || std::path::Path::new(&name).exists() {
-                    restart |= o.remade && std::path::Path::new(&name).exists();
+                    restart |= o.remade && std::path::Path::new(&name).exists() && !self.simulated_goal(&name);
                     continue;
                 }
             } else if self.rules.get(&name).is_some() && !optional {
@@ -370,6 +370,11 @@ impl Make {
             self.restart();
         }
         Ok(false)
+    }
+
+    /// A makefile named as a goal under `-n`, `-q` or `-t` is only simulated: nothing changed, no restart.
+    fn simulated_goal(&self, name: &str) -> bool {
+        (self.opts.dry_run || self.opts.question || self.opts.touch) && self.opts.goals.iter().any(|g| reader::norm_name(g) == name)
     }
 
     /// Whether a makefile has a rule that may rebuild it. Double-colon rules without prerequisites never do
