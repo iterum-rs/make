@@ -47,6 +47,8 @@ pub struct Make {
     pub recipe_env: Option<Vec<(String, String)>>,
     /// Exported variables whose value is being computed for an environment (a nested `$(shell)` skips them).
     pub env_stack: Vec<String>,
+    /// While the lines of a recipe are expanded: where its first command is (a rule read then is an error).
+    pub recipe_loc: Option<Loc>,
     pub shadow: Vec<(String, Option<crate::vars::Var>)>,
     /// Count of command lines run (or printed under `-n`).
     pub ran: u64,
@@ -108,6 +110,7 @@ impl Make {
             recipe_prefix: '\t',
             private_flag: false,
             shadow: Vec::new(),
+            recipe_loc: None,
             recipe_env: None,
             env_stack: Vec::new(),
             ran: 0,

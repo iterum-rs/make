@@ -1,0 +1,2 @@
+description = "a rule defined by eval while expanding a recipe is fatal"
+args = []

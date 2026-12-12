@@ -1778,10 +1778,18 @@ impl Make {
         self.recipe_env = None;
         // GNU make expands every line of a recipe before running the first one.
         let mut expanded_lines = Vec::with_capacity(recipe.len());
+        self.recipe_loc = recipe.first().map(|l| l.loc.clone());
         for line in recipe {
             self.loc = Some(line.loc.clone());
-            expanded_lines.push(self.expand(&line.text).map_err(RecipeError::Fatal)?);
+            match self.expand(&line.text) {
+                Ok(v) => expanded_lines.push(v),
+                Err(e) => {
+                    self.recipe_loc = None;
+                    return Err(RecipeError::Fatal(e));
+                }
+            }
         }
+        self.recipe_loc = None;
         // A newline produced by expansion (not escaped by a backslash) starts a new command line,
         // with its own `@`, `-` and `+` prefixes.
         let mut pieces: Vec<(&RecipeLine, String)> = Vec::new();

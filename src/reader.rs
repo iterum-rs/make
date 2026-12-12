@@ -924,6 +924,9 @@ impl Make {
             }
             joined.get(offset..).unwrap_or("").trim_start().to_string()
         });
+        if let Some(l) = self.recipe_loc.clone() {
+            return Err(messages::fatal(Some(&l), &self.label(), "prerequisites cannot be defined in recipes"));
+        }
         let targets_s = self.expand(lhs)?;
         let targets: Vec<String> = words(&targets_s).into_iter().map(norm_name).collect();
         let (static_pat, prereq_s) = match static_split {

@@ -1,0 +1,2 @@
+description = "a target-specific variable may be set from a recipe eval"
+args = []
