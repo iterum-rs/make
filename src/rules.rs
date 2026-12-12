@@ -64,6 +64,8 @@ pub struct TVar {
     pub private: bool,
     /// `export`/`unexport` keyword on the assignment.
     pub export: Option<bool>,
+    /// Where the assignment was read (reported when its value is expanded).
+    pub loc: Option<crate::state::Loc>,
 }
 
 #[derive(Clone, Debug, Default)]

@@ -968,7 +968,7 @@ impl Make {
                             _ => rhs_text = v.replace('$', "$$"),
                         }
                     }
-                    let tv = TVar { name: lhs_v.trim().to_string(), op, rhs: rhs_text, overriding, private, export };
+                    let tv = TVar { name: lhs_v.trim().to_string(), op, rhs: rhs_text, overriding, private, export, loc: self.loc.clone() };
                     if t.contains('%') {
                         self.rules.pattern_vars.push((t, tv));
                     } else {

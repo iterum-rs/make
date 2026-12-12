@@ -1804,7 +1804,13 @@ impl Make {
             let last = saved.len() - 1;
             saved[last].1 = self.vars.get(&saved[last].0).cloned();
             let origin = if tv.overriding { Origin::Override } else { Origin::File };
-            self.assign(&tv.name, tv.op, &tv.rhs, origin)?;
+            let here = self.loc.clone();
+            if tv.loc.is_some() {
+                self.loc = tv.loc.clone();
+            }
+            let r = self.assign(&tv.name, tv.op, &tv.rhs, origin);
+            self.loc = here;
+            r?;
             if let Some(e) = tv.export {
                 self.vars.set_export(&name, e);
             }

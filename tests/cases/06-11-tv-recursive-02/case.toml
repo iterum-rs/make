@@ -1,0 +1,2 @@
+description = "6.11 recursive target-specific variable is reported at its assignment line (2)"
+args = []
