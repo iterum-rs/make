@@ -1,0 +1,2 @@
+description = "4.12 a static rule target named x%%y is no default goal"
+args = []

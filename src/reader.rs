@@ -1220,6 +1220,8 @@ impl Make {
         self.rules.next_rule_id += 1;
         let id = self.rules.next_rule_id;
         let mut real = Vec::new();
+        // A static rule whose first target is named with a `%` offers no default goal.
+        let percent_first = static_pat.is_some() && targets.first().is_some_and(|t| t.contains('%'));
         for t in &targets {
             if let Some(pat) = &static_pat {
                 let Some(stem) = crate::expand::pat_stem(pat, t).map(String::from) else {
@@ -1235,7 +1237,7 @@ impl Make {
                     tg.stem = Some(t.clone());
                     real.push(t.clone());
                     let default_unset = self.vars.get(".DEFAULT_GOAL").is_none_or(|v| v.value.is_empty());
-                    if default_unset && (!t.starts_with('.') || t.contains('/')) {
+                    if default_unset && !percent_first && (!t.starts_with('.') || t.contains('/')) {
                         self.vars.set(".DEFAULT_GOAL", t.clone(), Flavor::Simple, Origin::File);
                         self.rule_default_goal = t.clone();
                     }
@@ -1253,7 +1255,7 @@ impl Make {
                 tg.stem = Some(stem);
                 real.push(t.clone());
                 let default_unset = self.vars.get(".DEFAULT_GOAL").is_none_or(|v| v.value.is_empty());
-                if default_unset && (!t.starts_with('.') || t.contains('/')) {
+                if default_unset && !percent_first && (!t.starts_with('.') || t.contains('/')) {
                     self.vars.set(".DEFAULT_GOAL", t.clone(), Flavor::Simple, Origin::File);
                         self.rule_default_goal = t.clone();
                 }
