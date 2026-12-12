@@ -1,0 +1,2 @@
+description = "4.12 an escaped %% before the live one is unescaped"
+args = ["ab"]

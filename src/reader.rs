@@ -1243,7 +1243,10 @@ impl Make {
                     }
                     continue;
                 };
-                let sub = |w: &String| w.replacen('%', &stem, 1);
+                let sub = |w: &String| match crate::expand::split_pattern(w) {
+                    (pre, Some(rest)) => format!("{pre}{stem}{rest}"),
+                    (_, None) => w.clone(),
+                };
                 let (n2, o2): (Vec<String>, Vec<String>) = (normal.iter().map(sub).collect(), order.iter().map(sub).collect());
                 if self.rules.get(t).is_some_and(|tg| !tg.dc.is_empty()) {
                     return self.fail(|l, lab| messages::mixed_colons(l, lab, t));

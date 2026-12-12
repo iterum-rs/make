@@ -1,0 +1,2 @@
+description = "4.12 three backslashes before a %% keep the prerequisite verbatim"
+args = ["ab"]

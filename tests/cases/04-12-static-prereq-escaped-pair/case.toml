@@ -1,0 +1,2 @@
+description = "4.12 a pair of backslashes before the stem collapses"
+args = ["ab"]

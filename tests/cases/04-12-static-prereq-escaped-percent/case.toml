@@ -1,0 +1,2 @@
+description = "4.12 a prerequisite pattern with only \\%% keeps it verbatim"
+args = ["ab"]
