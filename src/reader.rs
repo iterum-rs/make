@@ -1157,6 +1157,12 @@ impl Make {
             if crate::expand::split_pattern(p).1.is_none() {
                 return self.fail(messages::static_no_percent);
             }
+            // The targets are plain names there: an unescaped `%` mixes the two kinds of rule, `\%` is a `%`.
+            let plain: Option<Vec<String>> = targets.iter().map(|t| crate::expand::unescape_percent(t)).collect();
+            match plain {
+                Some(_) => {}
+                None => return self.fail(|l, lab| messages::fatal(l, lab, "mixed implicit and static pattern rules")),
+            }
         }
         let (normal_s, order_s) = match split_bar(&prereq_s) {
             Some((a, b)) => (a.to_string(), b.to_string()),

@@ -1,0 +1,2 @@
+description = "4.12 a static rule target with a live % mixes implicit and static rules"
+args = ["a"]

@@ -128,6 +128,15 @@ pub fn split_pattern(pat: &str) -> (String, Option<&str>) {
     (out, None)
 }
 
+/// A target name of a static pattern rule without its `%` escapes: a run of backslashes before a `%` collapses
+/// in pairs and an odd one leaves a plain `%`. `None` when the name holds an unescaped `%`.
+pub fn unescape_percent(name: &str) -> Option<String> {
+    match split_pattern(name) {
+        (out, None) => Some(out),
+        (_, Some(_)) => None,
+    }
+}
+
 /// Match `word` against a pattern with at most one `%`; returns the stem.
 pub fn pat_stem<'a>(pat: &str, word: &'a str) -> Option<&'a str> {
     match split_pattern(pat) {

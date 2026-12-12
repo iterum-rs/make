@@ -1,0 +1,2 @@
+description = "4.12 same with an escaped backslash before the %"
+args = ["a"]
