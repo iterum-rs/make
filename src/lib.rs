@@ -36,12 +36,10 @@ pub fn run(argv: Vec<String>) -> i32 {
         Err(e) => return report_cli_error(e, &label),
     };
     if opts.help {
-        print!("{}", messages::usage(&label));
-        return 0;
+        return print_checked(&label, &messages::usage(&label));
     }
     if opts.version {
-        print!("{}", messages::VERSION);
-        return 0;
+        return print_checked(&label, messages::VERSION);
     }
     let mut mk = Make::new(opts, argv0);
     mk.level = std::env::var("MAKELEVEL").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(0);
@@ -65,7 +63,32 @@ pub fn run(argv: Vec<String>) -> i32 {
         mk.out(&messages::leaving(&mk.label(), &cwd));
     }
     mk.remove_stdin_tmp();
+    {
+        use std::io::Write;
+        if std::io::stdout().flush().is_err_and(|e| e.raw_os_error() != Some(9) && e.kind() != std::io::ErrorKind::BrokenPipe) {
+            mk.stdout_failed.set(true);
+        }
+    }
+    if mk.stdout_failed.get() {
+        eprintln!("{}: write error: stdout", mk.label());
+        return 1;
+    }
     status
+}
+
+/// Print `--help` or `--version` text; a write failure is reported with the system's reason, status 1.
+fn print_checked(label: &str, text: &str) -> i32 {
+    use std::io::Write;
+    let mut o = std::io::stdout().lock();
+    match o.write_all(text.as_bytes()).and_then(|()| o.flush()) {
+        Err(e) if e.raw_os_error() != Some(9) && e.kind() != std::io::ErrorKind::BrokenPipe => {
+            let why = e.to_string();
+            let why = why.split(" (os error").next().unwrap_or(&why);
+            eprintln!("{label}: write error: stdout: {why}");
+            1
+        }
+        _ => 0,
+    }
 }
 
 fn report_cli_error(e: CliError, label: &str) -> i32 {

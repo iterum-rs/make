@@ -92,6 +92,8 @@ pub struct Make {
     pub default_goal_run: bool,
     /// The target a rule made the default goal (its name may hold a blank, which is still one goal).
     pub rule_default_goal: String,
+    /// Standard output could not be written.
+    pub stdout_failed: std::cell::Cell<bool>,
     /// `--trace`: why the target whose recipe is about to run is rebuilt.
     pub trace_reason: Option<String>,
     /// `-w` was given on the command line (a makefile's `--no-print-directory` cannot cancel it).
@@ -146,6 +148,7 @@ impl Make {
             dash_prefix: false,
             default_goal_run: false,
             rule_default_goal: String::new(),
+            stdout_failed: std::cell::Cell::new(false),
             trace_reason: None,
             w_from_cli: false,
             silent_from_cli: None,
@@ -164,16 +167,26 @@ impl Make {
             self.entered.set(true);
             let cwd = std::env::current_dir().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
             let mut o = std::io::stdout().lock();
-            let _ = writeln!(o, "{}", crate::messages::entering(&self.label(), &cwd));
-            let _ = o.flush();
+            let r = writeln!(o, "{}", crate::messages::entering(&self.label(), &cwd)).and_then(|()| o.flush());
+            self.note_stdout(r);
+        }
+    }
+
+    /// Remember that writing to standard output failed (GNU make then exits with status 1 and says so).
+    /// A closed descriptor and a closed pipe are not reported.
+    fn note_stdout(&self, r: std::io::Result<()>) {
+        if let Err(e) = r {
+            if !matches!(e.kind(), std::io::ErrorKind::BrokenPipe) && e.raw_os_error() != Some(9) {
+                self.stdout_failed.set(true);
+            }
         }
     }
 
     pub fn out(&self, s: &str) {
         self.announce();
         let mut o = std::io::stdout().lock();
-        let _ = writeln!(o, "{s}");
-        let _ = o.flush();
+        let r = writeln!(o, "{s}").and_then(|()| o.flush());
+        self.note_stdout(r);
     }
 
     pub fn err(&self, s: &str) {
@@ -199,7 +212,7 @@ impl Make {
 
     pub fn flush(&self) {
         self.announce();
-        let _ = std::io::stdout().flush();
+        self.note_stdout(std::io::stdout().flush());
     }
 
     /// Define or update a variable from the program itself (not from a makefile line).
