@@ -91,6 +91,13 @@ fn print_checked(label: &str, text: &str) -> i32 {
     }
 }
 
+impl Make {
+    /// Why an included makefile could not be read (it does not exist unless a read failed).
+    fn include_reason(&self, name: &str) -> String {
+        self.include_reasons.get(name).cloned().unwrap_or_else(|| "No such file or directory".to_string())
+    }
+}
+
 fn report_cli_error(e: CliError, label: &str) -> i32 {
     match e {
         CliError::Usage(m) => {
@@ -335,7 +342,7 @@ impl Make {
             if self.remakes(&name) {
                 // A failed remake reports the missing file just before the first error it prints; a failure
                 // of an optional (`-include`) makefile is ignored altogether.
-                *self.include_notice.borrow_mut() = if optional { None } else { Some(messages::include_missing(&loc, &name)) };
+                *self.include_notice.borrow_mut() = if optional { None } else { Some(messages::include_missing(&loc, &name, &self.include_reason(&name))) };
                 self.mute_errors.set(optional);
                 let r = self.remake_makefile(&name);
                 self.mute_errors.set(false);
@@ -368,14 +375,14 @@ impl Make {
                 }
             } else if self.rules.get(&name).is_some() && !optional {
                 // A rule exists but may not rebuild makefiles: only the open error is reported.
-                self.err(&messages::include_missing(&loc, &name));
+                self.err(&messages::include_missing(&loc, &name, &self.include_reason(&name)));
                 failed = true;
                 continue;
             }
             if optional || this_failed {
                 continue;
             }
-            self.err(&messages::include_missing(&loc, &name));
+            self.err(&messages::include_missing(&loc, &name, &self.include_reason(&name)));
             if self.opts.keep_going {
                 self.err(&messages::no_rule(&self.label(), &name, None, false));
                 reports.push(messages::failed_remake(&loc, &name));
@@ -495,8 +502,8 @@ impl Make {
         for f in &files {
             match self.read_makefile(f) {
                 Ok(r) => r?,
-                Err(_) => {
-                    self.err(&messages::no_such_file(&self.label(), f));
+                Err(e) => {
+                    self.err(&messages::no_such_file(&self.label(), f, &messages::io_reason(&e)));
                     missing.push(f.clone());
                 }
             }

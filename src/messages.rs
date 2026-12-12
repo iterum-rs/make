@@ -118,8 +118,14 @@ pub fn not_intermediate_secondary(label: &str) -> Fatal {
     fatal(None, label, ".NOTINTERMEDIATE and .SECONDARY are mutually exclusive")
 }
 
-pub fn no_such_file(label: &str, path: &str) -> String {
-    format!("{label}: {path}: No such file or directory")
+pub fn no_such_file(label: &str, path: &str, reason: &str) -> String {
+    format!("{label}: {path}: {reason}")
+}
+
+/// The system's reason for a failed file operation, without Rust's `(os error N)` suffix.
+pub fn io_reason(e: &std::io::Error) -> String {
+    let s = e.to_string();
+    s.split(" (os error").next().unwrap_or(&s).to_string()
 }
 
 pub fn no_rule(label: &str, target: &str, needed_by: Option<&str>, stop: bool) -> String {
@@ -280,8 +286,8 @@ pub fn missing_endef(loc: Option<&Loc>, label: &str) -> Fatal {
     fatal(loc, label, "missing 'endef', unterminated 'define'")
 }
 
-pub fn include_missing(loc: &Loc, name: &str) -> String {
-    format!("{loc}: {name}: No such file or directory")
+pub fn include_missing(loc: &Loc, name: &str, reason: &str) -> String {
+    format!("{loc}: {name}: {reason}")
 }
 
 pub fn failed_remake(loc: &Loc, name: &str) -> String {

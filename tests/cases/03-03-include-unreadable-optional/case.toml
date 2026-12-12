@@ -1,0 +1,2 @@
+description = "3.3 -include ignores an unreadable makefile"
+args = ["all"]

@@ -62,6 +62,8 @@ pub struct Make {
     pub scope_depth: usize,
     /// Included makefiles that could not be opened: (where, name, optional).
     pub missing_includes: Vec<(Loc, String, bool)>,
+    /// The system's reason when an included makefile exists but cannot be read.
+    pub include_reasons: std::collections::BTreeMap<String, String>,
     /// Message printed before the next error: an included makefile is missing and being remade.
     pub include_notice: std::cell::RefCell<Option<String>>,
     /// Error messages are dropped (remaking an optional makefile).
@@ -133,6 +135,7 @@ impl Make {
             scope: Vec::new(),
             scope_depth: 0,
             missing_includes: Vec::new(),
+            include_reasons: std::collections::BTreeMap::new(),
             include_notice: std::cell::RefCell::new(None),
             mute_errors: std::cell::Cell::new(false),
             makefiles_read: Vec::new(),

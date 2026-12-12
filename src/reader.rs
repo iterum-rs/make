@@ -693,8 +693,14 @@ impl Make {
                         }
                         match found {
                             Some(c) => {
-                                if let Ok(r) = self.read_makefile_as(&c, Some(&f)) {
-                                    r?;
+                                match self.read_makefile_as(&c, Some(&f)) {
+                                    Ok(r) => r?,
+                                    Err(e) => {
+                                        self.include_reasons.insert(f.clone(), messages::io_reason(&e));
+                                        if let Some(l) = &here {
+                                            self.missing_includes.push((l.clone(), f, optional));
+                                        }
+                                    }
                                 }
                                 self.loc = here.clone();
                             }
