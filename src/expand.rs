@@ -407,7 +407,7 @@ impl Make {
             return Ok(v);
         }
         if name == ".VARIABLES" {
-            let mut names: Vec<&String> = self.vars.iter().map(|(n, _)| n).collect();
+            let mut names: Vec<&String> = self.vars.iter().map(|(n, _)| n).filter(|n| !n.starts_with("-*-")).collect();
             names.sort();
             return Ok(names.iter().map(|n| n.as_str()).collect::<Vec<_>>().join(" "));
         }
