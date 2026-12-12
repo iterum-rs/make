@@ -1,0 +1,2 @@
+description = "4.2 backslash-blank keeps a blank inside a target name"
+args = ["all"]

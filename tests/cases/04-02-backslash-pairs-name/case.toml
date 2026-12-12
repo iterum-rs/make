@@ -1,0 +1,2 @@
+description = "4.2 backslash pairs before a blank or a colon collapse"
+args = ["all"]

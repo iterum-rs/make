@@ -79,11 +79,64 @@ fn find_top(line: &str, target: u8) -> Option<usize> {
                 }
                 _ => i += 2,
             },
+            // A colon after an odd run of backslashes is part of a name, not a separator.
+            b':' if target == b':' && b[..i].iter().rev().take_while(|&&c| c == b'\\').count() % 2 == 1 => i += 1,
             c if c == target => return Some(i),
             _ => i += 1,
         }
     }
     None
+}
+
+/// Split a list of target or prerequisite names at blanks. A run of backslashes before a blank or a colon
+/// collapses in pairs and an odd one makes the blank or colon part of the name; other backslashes are kept.
+fn rule_words(s: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut have = false;
+    let b = s.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'\\' => {
+                let mut k = 0;
+                while b.get(i + k) == Some(&b'\\') {
+                    k += 1;
+                }
+                let next = b.get(i + k).copied();
+                if matches!(next, Some(b' ' | b'\t' | b':')) {
+                    cur.push_str(&"\\".repeat(k / 2));
+                    have = true;
+                    i += k;
+                    if k % 2 == 1 {
+                        cur.push(b[i] as char);
+                        i += 1;
+                    }
+                } else {
+                    cur.push_str(&s[i..i + k]);
+                    have = true;
+                    i += k;
+                }
+            }
+            b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c => {
+                if have {
+                    out.push(std::mem::take(&mut cur));
+                    have = false;
+                }
+                i += 1;
+            }
+            _ => {
+                let ch = s[i..].chars().next().unwrap_or(' ');
+                cur.push(ch);
+                have = true;
+                i += ch.len_utf8();
+            }
+        }
+    }
+    if have {
+        out.push(cur);
+    }
+    out
 }
 
 /// Whether a variable name (before expansion) contains a blank outside variable references.
@@ -1005,7 +1058,7 @@ impl Make {
             return Err(messages::fatal(Some(&l), &self.label(), "prerequisites cannot be defined in recipes"));
         }
         let targets_s = self.expand(lhs)?;
-        let targets: Vec<String> = words(&targets_s).into_iter().map(norm_name).collect();
+        let targets: Vec<String> = rule_words(&targets_s).iter().map(|w| norm_name(w)).collect();
         let (static_pat, prereq_s) = match static_split {
             Some(c2) => (Some(norm_name(self.expand(&prereq_raw[..c2])?.trim())), self.expand(&prereq_raw[c2 + 1..])?),
             None => (None, self.expand(prereq_raw)?),
@@ -1026,7 +1079,7 @@ impl Make {
             if self.rules.second_expansion {
                 split_deferred(t).into_iter().map(|w| norm_name(&w)).collect()
             } else {
-                words(t).into_iter().map(norm_name).collect()
+                rule_words(t).iter().map(|w| norm_name(w)).collect()
             }
         };
         let (mut normal, mut order) = (crate::glob::expand_words(split(&normal_s)), crate::glob::expand_words(split(&order_s)));
@@ -1070,6 +1123,7 @@ impl Make {
                     let default_unset = self.vars.get(".DEFAULT_GOAL").is_none_or(|v| v.value.is_empty());
                     if default_unset && (!t.starts_with('.') || t.contains('/')) {
                         self.vars.set(".DEFAULT_GOAL", t.clone(), Flavor::Simple, Origin::File);
+                        self.rule_default_goal = t.clone();
                     }
                     continue;
                 };
@@ -1087,6 +1141,7 @@ impl Make {
                 let default_unset = self.vars.get(".DEFAULT_GOAL").is_none_or(|v| v.value.is_empty());
                 if default_unset && (!t.starts_with('.') || t.contains('/')) {
                     self.vars.set(".DEFAULT_GOAL", t.clone(), Flavor::Simple, Origin::File);
+                        self.rule_default_goal = t.clone();
                 }
                 continue;
             }
@@ -1191,6 +1246,7 @@ impl Make {
                     let default_unset = self.vars.get(".DEFAULT_GOAL").is_none_or(|v| v.value.is_empty());
                     if default_unset && (!t.starts_with('.') || t.contains('/')) {
                         self.vars.set(".DEFAULT_GOAL", t.clone(), Flavor::Simple, Origin::File);
+                        self.rule_default_goal = t.clone();
                     }
                 }
             }

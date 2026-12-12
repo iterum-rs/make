@@ -509,7 +509,7 @@ impl Make {
             self.opts.goals.iter().map(|g| crate::reader::norm_name(g)).collect()
         } else {
             let default = self.lookup(".DEFAULT_GOAL")?;
-            if words(&default).len() > 1 {
+            if words(&default).len() > 1 && default != self.rule_default_goal {
                 return Err(messages::default_goal_many(&self.label()));
             }
             let default = default.trim().to_string();

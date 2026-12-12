@@ -1,0 +1,2 @@
+description = "4.2 backslash-colon keeps a colon inside a target name"
+args = ["all"]

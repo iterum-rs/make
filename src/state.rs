@@ -90,6 +90,8 @@ pub struct Make {
     pub dash_prefix: bool,
     /// The goals come from the default goal, not from the command line.
     pub default_goal_run: bool,
+    /// The target a rule made the default goal (its name may hold a blank, which is still one goal).
+    pub rule_default_goal: String,
     /// `--trace`: why the target whose recipe is about to run is rebuilt.
     pub trace_reason: Option<String>,
     /// `-w` was given on the command line (a makefile's `--no-print-directory` cannot cancel it).
@@ -143,6 +145,7 @@ impl Make {
             makefiles_done: Vec::new(),
             dash_prefix: false,
             default_goal_run: false,
+            rule_default_goal: String::new(),
             trace_reason: None,
             w_from_cli: false,
             silent_from_cli: None,
