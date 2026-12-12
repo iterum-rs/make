@@ -94,6 +94,8 @@ pub struct Make {
     pub default_goal_run: bool,
     /// The target a rule made the default goal (its name may hold a blank, which is still one goal).
     pub rule_default_goal: String,
+    /// How many makefiles are being read inside each other.
+    pub include_depth: usize,
     /// Standard output could not be written.
     pub stdout_failed: std::cell::Cell<bool>,
     /// `--trace`: why the target whose recipe is about to run is rebuilt.
@@ -151,6 +153,7 @@ impl Make {
             dash_prefix: false,
             default_goal_run: false,
             rule_default_goal: String::new(),
+            include_depth: 0,
             stdout_failed: std::cell::Cell::new(false),
             trace_reason: None,
             w_from_cli: false,

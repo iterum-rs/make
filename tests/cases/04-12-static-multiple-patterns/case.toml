@@ -1,0 +1,2 @@
+description = "4.12 a static pattern rule with several target patterns is an error"
+args = ["all"]

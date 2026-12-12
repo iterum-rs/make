@@ -90,10 +90,17 @@ fn find_top(line: &str, target: u8) -> Option<usize> {
 
 /// Split a list of target or prerequisite names at blanks. A run of backslashes before a blank or a colon
 /// collapses in pairs and an odd one makes the blank or colon part of the name; other backslashes are kept.
-fn rule_words(s: &str) -> Vec<String> {
+fn rule_words(s: &str, line_end: bool) -> Vec<String> {
+    rule_words_at(s, line_end, false)
+}
+
+/// `before_colon`: the text ends where a colon was (a target list), so backslashes at its end pair up too.
+fn rule_words_at(s: &str, line_end: bool, before_colon: bool) -> Vec<String> {
     let mut out = Vec::new();
     let mut cur = String::new();
     let mut have = false;
+    // Trailing blanks never escape anything.
+    let s = if line_end { s.trim_end_matches([' ', '\t']) } else { s };
     let b = s.as_bytes();
     let mut i = 0;
     while i < b.len() {
@@ -104,13 +111,15 @@ fn rule_words(s: &str) -> Vec<String> {
                     k += 1;
                 }
                 let next = b.get(i + k).copied();
-                if matches!(next, Some(b' ' | b'\t' | b':')) {
+                if matches!(next, Some(b' ' | b'\t' | b':')) || (before_colon && next.is_none()) {
                     cur.push_str(&"\\".repeat(k / 2));
                     have = true;
                     i += k;
-                    if k % 2 == 1 {
+                    if k % 2 == 1 && i < b.len() {
                         cur.push(b[i] as char);
                         i += 1;
+                    } else if k % 2 == 1 {
+                        cur.push('\\');
                     }
                 } else {
                     cur.push_str(&s[i..i + k]);
@@ -366,6 +375,10 @@ impl Make {
             // The file stays open while it is read, nested includes included, so that GNU make's descriptor
             // limit applies to a makefile that includes itself.
             use std::io::Read;
+            // Deeper nesting than any sane limit on open files is cut short the same way.
+            if self.include_depth >= 4000 {
+                return Err(std::io::Error::from_raw_os_error(24));
+            }
             let mut f = std::fs::File::open(path)?;
             let mut b = Vec::new();
             f.read_to_end(&mut b)?;
@@ -379,7 +392,10 @@ impl Make {
         let list = self.vars.get("MAKEFILE_LIST").map(|v| v.value.clone()).unwrap_or_default();
         let list = if list.is_empty() { path.to_string() } else { format!("{list} {path}") };
         self.vars.set("MAKEFILE_LIST", list, Flavor::Simple, Origin::File);
-        Ok(self.read_text(shown.unwrap_or(path), &text, 1, true))
+        self.include_depth += 1;
+        let r = self.read_text(shown.unwrap_or(path), &text, 1, true);
+        self.include_depth -= 1;
+        Ok(r)
     }
 
     /// `$(eval)`: parse a string as makefile content at the current location.
@@ -1130,7 +1146,7 @@ impl Make {
             return Err(messages::fatal(Some(&l), &self.label(), "prerequisites cannot be defined in recipes"));
         }
         let targets_s = self.expand(lhs)?;
-        let targets: Vec<String> = crate::glob::expand_names(rule_words(&targets_s).iter().map(|w| norm_name(w)).collect(), false);
+        let targets: Vec<String> = crate::glob::expand_names(rule_words_at(&targets_s, false, true).iter().map(|w| norm_name(w)).collect(), false);
         let (static_pat, prereq_s) = match static_split {
             Some(c2) => (Some(norm_name(self.expand(&prereq_raw[..c2])?.trim())), self.expand(&prereq_raw[c2 + 1..])?),
             None => (None, self.expand(prereq_raw)?),
@@ -1138,6 +1154,9 @@ impl Make {
         if let Some(p) = &static_pat {
             if p.is_empty() {
                 return self.fail(messages::static_missing_pattern);
+            }
+            if rule_words(p, true).len() > 1 {
+                return self.fail(|l, lab| messages::fatal(l, lab, "multiple target patterns"));
             }
             if !p.contains('%') {
                 return self.fail(messages::static_no_percent);
@@ -1147,14 +1166,14 @@ impl Make {
             Some((a, b)) => (a.to_string(), b.to_string()),
             None => (prereq_s.clone(), String::new()),
         };
-        let split = |t: &str| -> Vec<String> {
+        let split = |t: &str, last: bool| -> Vec<String> {
             if self.rules.second_expansion {
                 split_deferred(t).into_iter().map(|w| norm_name(&w)).collect()
             } else {
-                rule_words(t).iter().map(|w| norm_name(w)).collect()
+                rule_words(t, last).iter().map(|w| norm_name(w)).collect()
             }
         };
-        let (mut normal, mut order) = (crate::glob::expand_words(split(&normal_s)), crate::glob::expand_words(split(&order_s)));
+        let (mut normal, mut order) = (crate::glob::expand_words(split(&normal_s, order_s.is_empty())), crate::glob::expand_words(split(&order_s, true)));
         // `.WAIT` only orders prerequisites: it is no target and stays out of the lists.
         let had_wait = normal.iter().chain(order.iter()).any(|w| w == ".WAIT");
         normal.retain(|w| w != ".WAIT");

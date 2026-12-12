@@ -1,0 +1,2 @@
+description = "4.2 a backslash before blanks that end the line escapes nothing; a backslash pair before the colon is one backslash"
+args = ["-k", "all"]
