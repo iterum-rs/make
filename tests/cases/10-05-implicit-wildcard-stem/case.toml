@@ -1,0 +1,2 @@
+description = "10.5 a wildcard stem expands the prerequisites of an implicit rule to the files that match"
+args = ["all"]

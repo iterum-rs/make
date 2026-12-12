@@ -601,7 +601,9 @@ impl Make {
                 } else {
                     // The directory of the target goes in front of each word that has a `%`.
                     let sub = |w: &String| if w.contains('%') { format!("{prefix}{}", w.replacen('%', plain, 1)) } else { w.clone() };
-                    (rule.prereqs.iter().map(sub).collect::<Vec<String>>(), rule.order_only.iter().map(sub).collect::<Vec<String>>())
+                    // A stem holding wildcard characters makes prerequisites that name the files that match.
+                    let glob = |l: Vec<String>| if stem.contains(['*', '?', '[']) { crate::glob::expand_names(l, false) } else { l };
+                    (glob(rule.prereqs.iter().map(sub).collect::<Vec<String>>()), glob(rule.order_only.iter().map(sub).collect::<Vec<String>>()))
                 };
                 let dropped = prereqs.iter().chain(order.iter()).filter(|p| *p == name).count();
                 let (prereqs, order) = if dropped > 0 {
