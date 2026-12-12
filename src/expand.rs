@@ -570,7 +570,8 @@ impl Make {
             }
             "sort" => {
                 let mut v: Vec<&str> = words(&a[0]);
-                v.sort();
+                // Observed: bytes compare as signed characters, so non-ASCII words come before ASCII ones.
+                v.sort_by(|a, b| a.bytes().map(|c| c as i8).cmp(b.bytes().map(|c| c as i8)));
                 v.dedup();
                 v.join(" ")
             }

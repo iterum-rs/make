@@ -1,0 +1,2 @@
+description = "8.2 sort compares bytes as signed characters, so UTF-8 words come first"
+args = ["all"]
