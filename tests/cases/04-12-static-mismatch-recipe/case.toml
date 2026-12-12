@@ -1,0 +1,2 @@
+description = "4.12 a target that does not match a static pattern still gets the recipe, with its whole name as stem"
+args = ["all"]

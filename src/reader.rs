@@ -1192,8 +1192,14 @@ impl Make {
                     if let Some(l) = &self.loc {
                         self.err(&messages::static_mismatch(l, t));
                     }
-                    // The target still exists, and becomes the default goal when it is the first one met.
-                    self.rules.entry(t);
+                    // The target still exists, takes the recipe but none of the prerequisites, and becomes the
+                    // default goal when it is the first one met.
+                    let sx = self.rules.second_expansion;
+                    let tg = self.rules.entry(t);
+                    tg.single = true;
+                    tg.add_deps(DepLine { id, normal: Vec::new(), order: Vec::new(), deferred: sx, stem: Some(t.clone()) });
+                    tg.stem = Some(t.clone());
+                    real.push(t.clone());
                     let default_unset = self.vars.get(".DEFAULT_GOAL").is_none_or(|v| v.value.is_empty());
                     if default_unset && (!t.starts_with('.') || t.contains('/')) {
                         self.vars.set(".DEFAULT_GOAL", t.clone(), Flavor::Simple, Origin::File);
