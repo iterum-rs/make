@@ -165,9 +165,23 @@ pub fn strip_comment(s: &str) -> String {
     let b = s.as_bytes();
     let mut i = 0;
     while i < b.len() {
-        if b[i] == b'\\' && b.get(i + 1) == Some(&b'#') {
-            out.push('#');
-            i += 2;
+        if b[i] == b'\\' {
+            // A run of backslashes before `#`: pairs collapse, an odd one quotes the `#`.
+            let mut k = 0;
+            while b.get(i + k) == Some(&b'\\') {
+                k += 1;
+            }
+            if b.get(i + k) == Some(&b'#') {
+                out.push_str(&"\\".repeat(k / 2));
+                if k % 2 == 0 {
+                    break;
+                }
+                out.push('#');
+                i += k + 1;
+            } else {
+                out.push_str(&s[i..i + k]);
+                i += k;
+            }
         } else if b[i] == b'#' {
             break;
         } else if b[i] == b'$' && matches!(b.get(i + 1), Some(b'(' | b'{')) {
