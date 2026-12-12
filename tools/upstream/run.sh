@@ -6,6 +6,13 @@
 # download); WORKDIR (default: fresh mktemp dir); KEEP=1 keeps WORKDIR.
 set -eu
 
+# A runaway make (endless loop, memory blow-up) must not take the machine down: re-run this script
+# inside a memory-capped cgroup with an overall timeout when systemd-run is available (skipped in CI).
+if [ -z "${ITERUM_CAPPED:-}" ] && [ -z "${CI:-}" ] && command -v systemd-run >/dev/null 2>&1; then
+  ITERUM_CAPPED=1 exec systemd-run --user --scope -q -p "MemoryMax=${MEM_MAX:-4G}" -p MemorySwapMax=0 \
+    -- timeout "${RUN_TIMEOUT:-1800}" "$0" "$@"
+fi
+
 VERSION=4.4.1
 URL="https://ftp.gnu.org/gnu/make/make-$VERSION.tar.gz"
 SHA256=dd16fb1d67bfab79a72f5e8390735c49e3e8e70b4945a15ab1f81ddb78658fb3

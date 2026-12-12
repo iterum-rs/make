@@ -1,0 +1,7 @@
+#!/bin/sh
+# Run a command inside a memory-capped cgroup with a timeout, so a runaway make cannot exhaust the
+# machine. Usage: tools/capped [-t SECONDS] COMMAND [ARGS...]   Env: MEM_MAX (default 4G).
+set -eu
+t=600
+if [ "${1:-}" = -t ]; then t=$2; shift 2; fi
+exec systemd-run --user --scope -q -p "MemoryMax=${MEM_MAX:-4G}" -p MemorySwapMax=0 -- timeout "$t" "$@"

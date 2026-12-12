@@ -14,3 +14,7 @@ and do not use it.
 - Everything in English. Each commit body says what was AI-generated and how it was checked.
 - One commit per GNU behaviour (one option, message or rule semantics), with its harness cases in the same
   commit; never bundle several behaviours in one commit.
+- Run the harness and probes of our own binary through `tools/capped` (memory cap + timeout); never run two
+  heavy jobs (harness, upstream suite, real-project builds) at once. A runaway make once crashed a dev machine.
+- Run the harness and probes of our own binary through `tools/capped` (memory cap + timeout); never run two
+  heavy jobs (harness, upstream suite, real-project builds) at once. A runaway make once crashed a dev machine.
