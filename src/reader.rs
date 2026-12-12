@@ -266,14 +266,28 @@ impl Make {
     /// `include` line even when it was found through `-I`).
     pub fn read_makefile_as(&mut self, path: &str, shown: Option<&str>) -> std::io::Result<R<()>> {
         let (bytes, path) = if path == "-" {
-            // GNU copies standard input to a temporary file and names that file in messages.
+            // GNU copies standard input to a temporary file and names that file in messages. A restarted run
+            // gets the text (and the name) from the run that read it, since standard input is used up.
             use std::io::Read;
-            let mut b = Vec::new();
-            std::io::stdin().read_to_end(&mut b)?;
-            let tag = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |d| d.subsec_nanos() ^ std::process::id());
-            (b, format!("/tmp/Gm{tag:08x}"))
+            let handed = std::env::var("ITERUM_STDIN_MAKEFILE").ok().and_then(|f| {
+                let name = std::env::var("ITERUM_STDIN_NAME").ok()?;
+                let bytes = std::fs::read(&f).ok()?;
+                let _ = std::fs::remove_file(&f);
+                Some((bytes, name))
+            });
+            let (b, name) = match handed {
+                Some(h) => h,
+                None => {
+                    let mut b = Vec::new();
+                    std::io::stdin().read_to_end(&mut b)?;
+                    let tag = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map_or(0, |d| d.subsec_nanos() ^ std::process::id());
+                    (b, format!("/tmp/Gm{tag:08x}"))
+                }
+            };
+            self.stdin_makefile = Some((name.clone(), b.clone()));
+            (b, name)
         } else {
             (std::fs::read(path)?, path.to_string())
         };

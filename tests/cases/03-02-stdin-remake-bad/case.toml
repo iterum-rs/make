@@ -1,0 +1,8 @@
+description = "3.2 -f - restart reads a remade makefile with a syntax error"
+args = ["-f", "-"]
+compare_tree = true
+stdin = """
+all: ; @echo hi
+-include foo.mk
+foo.mk: ; @echo f >foo.mk
+"""

@@ -21,6 +21,9 @@ struct CaseConfig {
     env: std::collections::BTreeMap<String, String>,
     #[serde(default)]
     compare_tree: bool,
+    /// Text fed to the standard input of the run (nothing by default).
+    #[serde(default)]
+    stdin: String,
     #[serde(default)]
     #[allow(dead_code)]
     description: String,
@@ -36,7 +39,19 @@ struct Outcome {
 
 /// Replace the absolute scratch directory with `<DIR>`.
 fn normalize(text: &str, dir: &Path) -> String {
-    text.replace(&*dir.to_string_lossy(), "<DIR>")
+    let text = text.replace(&*dir.to_string_lossy(), "<DIR>");
+    // The temporary file a makefile read from standard input is named after has a random name.
+    let mut out = String::new();
+    let mut rest = text.as_str();
+    while let Some(i) = rest.find("/tmp/Gm") {
+        out.push_str(&rest[..i]);
+        out.push_str("<STDIN-MAKEFILE>");
+        let tail = &rest[i + "/tmp/Gm".len()..];
+        let n = tail.find(|c: char| !c.is_ascii_alphanumeric()).unwrap_or(tail.len());
+        rest = &tail[n..];
+    }
+    out.push_str(rest);
+    out
 }
 
 /// Verdict of one case against the known-failures list.
@@ -117,7 +132,7 @@ fn run_one(program: &Path, path: &str, dir: &Path, cfg: &CaseConfig) -> Outcome 
         .env("PATH", path)
         .env("LC_ALL", "C")
         .envs(&cfg.env)
-        .stdin(Stdio::null())
+        .stdin(if cfg.stdin.is_empty() { Stdio::null() } else { Stdio::piped() })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let mut child = match cmd.spawn() {
@@ -131,6 +146,9 @@ fn run_one(program: &Path, path: &str, dir: &Path, cfg: &CaseConfig) -> Outcome 
             };
         }
     };
+    if let Some(mut si) = child.stdin.take() {
+        let _ = std::io::Write::write_all(&mut si, cfg.stdin.as_bytes());
+    }
     let mut so = child.stdout.take().unwrap();
     let mut se = child.stderr.take().unwrap();
     let t1 = std::thread::spawn(move || {
@@ -353,6 +371,7 @@ mod tests {
         let d = Path::new("/tmp/x/gnu");
         assert_eq!(normalize("make: Entering /tmp/x/gnu/sub\n", d), "make: Entering <DIR>/sub\n");
         assert_eq!(normalize("nothing", d), "nothing");
+        assert_eq!(normalize("a /tmp/GmAb3xY9:2: b", d), "a <STDIN-MAKEFILE>:2: b");
     }
 
     #[test]

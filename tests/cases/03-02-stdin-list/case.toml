@@ -1,0 +1,6 @@
+description = "3.2 MAKEFILE_LIST names the temporary copy of standard input"
+args = ["-f", "-", "-f", "Makefile"]
+compare_tree = true
+stdin = """
+all: ; @echo "$(MAKEFILE_LIST)"
+"""

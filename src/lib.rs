@@ -143,7 +143,7 @@ impl Make {
     fn init_variables(&mut self) -> R<()> {
         self.vars.env_override = self.opts.env_override;
         for (k, v) in std::env::vars() {
-            if matches!(k.as_str(), "SHELL" | "MAKELEVEL" | "MAKEFLAGS" | "MFLAGS" | "GNUMAKEFLAGS" | "ITERUM_ENTERED") {
+            if matches!(k.as_str(), "SHELL" | "MAKELEVEL" | "MAKEFLAGS" | "MFLAGS" | "GNUMAKEFLAGS" | "ITERUM_ENTERED" | "ITERUM_STDIN_MAKEFILE" | "ITERUM_STDIN_NAME") {
                 continue;
             }
             self.vars.set(&k, v, Flavor::Recursive, Origin::Environment);
@@ -402,6 +402,12 @@ impl Make {
         let mut cmd = std::process::Command::new("/proc/self/exe");
         if entered {
             cmd.env("ITERUM_ENTERED", "1");
+        }
+        if let Some((name, bytes)) = &self.stdin_makefile {
+            let tmp = format!("/tmp/iterum-stdin-{}", std::process::id());
+            if std::fs::write(&tmp, bytes).is_ok() {
+                cmd.env("ITERUM_STDIN_MAKEFILE", tmp).env("ITERUM_STDIN_NAME", name);
+            }
         }
         let err = cmd
             .arg0(&self.argv0)

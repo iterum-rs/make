@@ -1,0 +1,8 @@
+description = "3.2 -f - survives the restart after an included makefile was remade"
+args = ["-f", "-"]
+compare_tree = true
+stdin = """
+all: ; @echo "$(MAKE_RESTARTS) $(words $(MAKEFILE_LIST))"
+-include foo.mk
+foo.mk: ; @echo "y:;" >foo.mk
+"""
