@@ -1,0 +1,2 @@
+description = "the directory of the target goes in front of the % words of an expanded implicit prerequisite list"
+args = ["d/foo.o"]

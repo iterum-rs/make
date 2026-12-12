@@ -515,6 +515,7 @@ impl Make {
             None => ("", name),
         };
         let mut best: Option<Chosen> = None;
+        let se_acc = if self.rules.second_expansion { self.explicit_expanded(name) } else { (Vec::new(), Vec::new()) };
         // A name some ordinary implicit target matches never falls back to a non-terminal match-anything rule.
         let typed = (0..self.rules.patterns.len()).any(|i| {
             self.rule_enabled(i)
@@ -543,12 +544,19 @@ impl Make {
                 if best.as_ref().is_some_and(|b| b.stem.len() <= stem.len() && !displaces(b)) {
                     continue;
                 }
+                let deferred = self.rules.second_expansion && rule.prereqs.iter().chain(rule.order_only.iter()).any(|w| w.contains('$'));
                 let plain = if slash { stem.as_str() } else { &stem[dir.len()..] };
                 let prefix = if slash { "" } else { dir };
-                // The directory of the target goes in front of each word that has a `%`.
-                let sub = |w: &String| if w.contains('%') { format!("{prefix}{}", w.replacen('%', plain, 1)) } else { w.clone() };
-                let prereqs: Vec<String> = rule.prereqs.iter().map(sub).collect();
-                let order: Vec<String> = rule.order_only.iter().map(sub).collect();
+                let (prereqs, order) = if deferred {
+                    match self.expand_pattern_deps(name, &stem, plain, prefix, &rule, &se_acc) {
+                        Some(v) => v,
+                        None => continue,
+                    }
+                } else {
+                    // The directory of the target goes in front of each word that has a `%`.
+                    let sub = |w: &String| if w.contains('%') { format!("{prefix}{}", w.replacen('%', plain, 1)) } else { w.clone() };
+                    (rule.prereqs.iter().map(sub).collect::<Vec<String>>(), rule.order_only.iter().map(sub).collect::<Vec<String>>())
+                };
                 if prereqs.iter().any(|p| p == name) {
                     continue;
                 }
@@ -791,6 +799,11 @@ impl Make {
                 explicit = Some(m);
             }
         }
+        if self.rules.second_expansion {
+            if let Some(t) = explicit.as_mut() {
+                self.second_expand(name, t, 0)?;
+            }
+        }
         let has_recipe = explicit.as_ref().is_some_and(|r| r.has_recipe);
         let mut chosen = None;
         if !has_recipe && !phony && !((explicit.is_some() || own_mtime.is_none()) && walk.no_implicit.contains(name)) {
@@ -918,9 +931,6 @@ impl Make {
                     return Ok(o);
                 }
             }
-        }
-        if self.rules.second_expansion {
-            self.second_expand(name, &mut rule, n_impl)?;
         }
         let extra_from = rule.prereqs.len();
         let (early, late) = self.extra_prereqs(name)?;
@@ -1252,6 +1262,57 @@ impl Make {
         } else {
             self.second_expand_flat(name, rule, skip)
         }
+    }
+
+    /// The prerequisites of the explicit rules of `name`, second-expanded (what `$<`, `$^`, `$+` and `$|` hold
+    /// for the implicit rule that expands next).
+    fn explicit_expanded(&mut self, name: &str) -> (Vec<String>, Vec<String>) {
+        let Some(mut t) = self.rules.get(name).cloned() else { return (Vec::new(), Vec::new()) };
+        if self.second_expand(name, &mut t, 0).is_err() {
+            return (Vec::new(), Vec::new());
+        }
+        (t.prereqs, t.order_only)
+    }
+
+    /// Second expansion of the prerequisites of an implicit rule for `name` (manual 3.9): within the stem and the
+    /// prerequisites of the explicit rules, then `%` becomes the stem and the directory is put in front of the
+    /// words that had one.
+    fn expand_pattern_deps(
+        &mut self,
+        name: &str,
+        stem: &str,
+        plain: &str,
+        prefix: &str,
+        rule: &crate::rules::PatRule,
+        acc: &(Vec<String>, Vec<String>),
+    ) -> Option<(Vec<String>, Vec<String>)> {
+        let uniq = |v: &[String]| {
+            let mut seen: Vec<&String> = Vec::new();
+            for w in v {
+                if !seen.contains(&w) {
+                    seen.push(w);
+                }
+            }
+            seen.into_iter().cloned().collect::<Vec<_>>().join(" ")
+        };
+        for k in ["?", "%"] {
+            self.auto.insert(k.into(), String::new());
+        }
+        self.auto.insert("@".into(), name.to_string());
+        self.auto.insert("*".into(), stem.to_string());
+        self.auto.insert("<".into(), acc.0.first().cloned().unwrap_or_default());
+        self.auto.insert("^".into(), uniq(&acc.0));
+        self.auto.insert("+".into(), acc.0.join(" "));
+        self.auto.insert("|".into(), uniq(&acc.1));
+        let r = self.expand_list(&rule.prereqs, rule.order_only.is_empty()).and_then(|(n, mut spill)| {
+            let (o, _) = self.expand_list(&rule.order_only, false)?;
+            spill.extend(o);
+            Ok((n, spill))
+        });
+        self.auto.clear();
+        let sub = |w: String| if w.contains('%') { format!("{prefix}{}", w.replacen('%', plain, 1)) } else { w };
+        let (n, o) = r.ok()?;
+        Some((n.into_iter().map(sub).collect(), o.into_iter().map(sub).collect()))
     }
 
     /// Expand a list word by word; `$|` is the "order-only" split point only when `split` is set.

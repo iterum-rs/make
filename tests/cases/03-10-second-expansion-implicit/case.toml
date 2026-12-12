@@ -1,0 +1,2 @@
+description = "implicit rules: $< $^ $+ $* in the second expansion see the explicit prerequisites and the stem"
+args = ["foo"]
