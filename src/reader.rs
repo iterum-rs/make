@@ -890,7 +890,14 @@ impl Make {
             }
             if let Some((lhs_v, op, rhs_v)) = split_assignment(body) {
                 let targets_s = self.expand(lhs)?;
-                let tv = TVar { name: lhs_v.trim().to_string(), op, rhs: rhs_v.trim_start().to_string(), overriding, private, export };
+                // `:=` and `:::=` evaluate their value when the line is read; it is kept with `$` doubled so
+                // that assigning it later restores the same text.
+                let (op, rhs_text) = match op {
+                    AssignOp::Simple => (op, self.expand(rhs_v.trim_start())?.replace('$', "$$")),
+                    AssignOp::Escaped => (AssignOp::Recursive, self.expand(rhs_v.trim_start())?.replace('$', "$$")),
+                    _ => (op, rhs_v.trim_start().to_string()),
+                };
+                let tv = TVar { name: lhs_v.trim().to_string(), op, rhs: rhs_text, overriding, private, export };
                 for t in words(&targets_s).into_iter().map(norm_name) {
                     if t.contains('%') {
                         self.rules.pattern_vars.push((t, tv.clone()));

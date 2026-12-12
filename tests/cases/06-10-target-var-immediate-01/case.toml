@@ -1,0 +1,2 @@
+description = "target-specific := is expanded when the line is read"
+args = []
