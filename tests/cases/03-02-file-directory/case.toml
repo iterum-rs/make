@@ -1,0 +1,2 @@
+description = "3.2 -f naming a directory is fatal"
+args = ["-f", "sub"]

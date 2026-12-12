@@ -265,6 +265,9 @@ impl Make {
     /// Like `read_makefile`; `shown` is the name used in messages (an included file is named as written in the
     /// `include` line even when it was found through `-I`).
     pub fn read_makefile_as(&mut self, path: &str, shown: Option<&str>) -> std::io::Result<R<()>> {
+        if path != "-" && std::fs::metadata(path).is_ok_and(|m| m.is_dir()) {
+            return Ok(Err(crate::Fatal(format!("{}: *** {path}: Is a directory.  Stop.", self.label()))));
+        }
         let (bytes, path) = if path == "-" {
             // GNU copies standard input to a temporary file and names that file in messages. A restarted run
             // gets the text (and the name) from the run that read it, since standard input is used up.
@@ -618,7 +621,7 @@ impl Make {
                             candidates.extend(self.include_dirs_list().iter().map(|d| norm_name(&format!("{d}/{f}"))));
                         }
                         for c in candidates {
-                            if std::fs::metadata(&c).is_ok_and(|m| !m.is_dir()) {
+                            if std::fs::metadata(&c).is_ok() {
                                 found = Some(c);
                                 break;
                             }
