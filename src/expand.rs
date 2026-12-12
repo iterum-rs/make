@@ -671,8 +671,8 @@ impl Make {
                 rest = rest[end..].trim_start_matches(|c: char| c.is_ascii_whitespace());
                 w
             };
-            self.vars.remove(n);
-            self.vars.set(n, val.to_string(), Flavor::Simple, Origin::Automatic);
+            let export = saved.iter().find(|(m, _)| m == n).and_then(|(_, v)| v.as_ref()).and_then(|v| v.export);
+            self.set_local(n, val.to_string(), export);
         }
         let r = self.expand(args[2]);
         for (n, v) in saved {
@@ -685,9 +685,10 @@ impl Make {
         let var = self.expand(args[0])?.split_ascii_whitespace().next().unwrap_or("").to_string();
         let list = self.expand(args[1])?;
         let saved = self.vars.remove(&var);
+        let export = saved.as_ref().and_then(|v| v.export);
         let mut out = Vec::new();
         for w in words(&list) {
-            self.vars.set(&var, w.to_string(), Flavor::Simple, Origin::Automatic);
+            self.set_local(&var, w.to_string(), export);
             match self.expand(args[2]) {
                 Ok(v) => out.push(v),
                 Err(e) => {
@@ -698,6 +699,15 @@ impl Make {
         }
         self.restore(&var, saved);
         Ok(out.join(" "))
+    }
+
+    /// Define a loop or `let` variable; it stays exported if the variable it hides was.
+    fn set_local(&mut self, name: &str, value: String, export: Option<bool>) {
+        self.vars.remove(name);
+        self.vars.set(name, value, Flavor::Simple, Origin::Automatic);
+        if let Some(v) = self.vars.get_mut(name) {
+            v.export = export;
+        }
     }
 
     pub(crate) fn restore(&mut self, name: &str, saved: Option<crate::vars::Var>) {
