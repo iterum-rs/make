@@ -64,6 +64,7 @@ pub fn run(argv: Vec<String>) -> i32 {
         let cwd = cwd_string();
         mk.out(&messages::leaving(&mk.label(), &cwd));
     }
+    mk.remove_stdin_tmp();
     status
 }
 
@@ -389,9 +390,17 @@ impl Make {
         }
     }
 
+    /// Delete the temporary copy of a makefile read from standard input.
+    pub fn remove_stdin_tmp(&mut self) {
+        if let Some(f) = self.stdin_tmp.take() {
+            let _ = std::fs::remove_file(f);
+        }
+    }
+
     /// Re-execute from scratch (manual 3.5), counting restarts in `MAKE_RESTARTS`.
-    fn restart(&self) -> ! {
+    fn restart(&mut self) -> ! {
         use std::os::unix::process::CommandExt;
+        self.remove_stdin_tmp();
         self.flush();
         if let Some(d) = &self.orig_cwd {
             let _ = std::env::set_current_dir(d);
@@ -491,6 +500,8 @@ impl Make {
         self.check_not_intermediate()?;
         let stop = self.remake_makefiles()?;
         self.opts.always_make = always;
+        // The copy of standard input only lives while the makefiles are read and remade.
+        self.remove_stdin_tmp();
         if stop {
             return Ok(2);
         }

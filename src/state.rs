@@ -82,6 +82,8 @@ pub struct Make {
     pub touch_skipped: u32,
     /// Makefile read from standard input (`-f -`): shown name and text, handed on when the run restarts.
     pub stdin_makefile: Option<(String, Vec<u8>)>,
+    /// The temporary file holding the copy of standard input, while it exists.
+    pub stdin_tmp: Option<String>,
     /// Makefiles brought up to date before the goals: they count as done when the goals are examined.
     pub makefiles_done: Vec<(String, crate::exec::Outcome)>,
     /// The command being run has a `-` prefix: under `.POSIX` its shell does not get `-e`.
@@ -137,6 +139,7 @@ impl Make {
             old_files: HashSet::new(),
             touch_skipped: 0,
             stdin_makefile: None,
+            stdin_tmp: None,
             makefiles_done: Vec::new(),
             dash_prefix: false,
             default_goal_run: false,

@@ -1,0 +1,9 @@
+description = "3.2 The temporary copy of standard input exists while the makefiles are read and remade, not when goals run"
+args = ["-f", "-"]
+compare_tree = true
+stdin = """
+-include foo.mk
+foo.mk: ; @ls $(firstword $(MAKEFILE_LIST)) >/dev/null && echo remake-sees; echo "y:;" >foo.mk
+$(info $(wildcard $(lastword $(MAKEFILE_LIST))) $(words $(file <$(lastword $(MAKEFILE_LIST)))))
+all: ; @ls $(lastword $(MAKEFILE_LIST)) 2>&1 | wc -l
+"""

@@ -283,7 +283,14 @@ impl Make {
                     let tag = std::time::SystemTime::now()
                         .duration_since(std::time::UNIX_EPOCH)
                         .map_or(0, |d| d.subsec_nanos() ^ std::process::id());
-                    (b, format!("/tmp/Gm{tag:08x}"))
+                    let name = format!("/tmp/Gm{tag:08x}");
+                    // The copy exists (private) until the run ends, so `$(wildcard)`, `$(file <)` and recipes see it.
+                    use std::os::unix::fs::OpenOptionsExt;
+                    let copy = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&name);
+                    if copy.and_then(|mut f| std::io::Write::write_all(&mut f, &b)).is_ok() {
+                        self.stdin_tmp = Some(name.clone());
+                    }
+                    (b, name)
                 }
             };
             self.stdin_makefile = Some((name.clone(), b.clone()));

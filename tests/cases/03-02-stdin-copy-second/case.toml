@@ -1,0 +1,6 @@
+description = "3.2 A later makefile still sees the copy of standard input"
+args = ["-f", "-", "-f", "Makefile"]
+compare_tree = true
+stdin = """
+$(info a)
+"""
