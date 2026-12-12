@@ -1,0 +1,3 @@
+description = "4.10 &: a target in two groups keeps its place in the first"
+args = ["a"]
+compare_tree = true
