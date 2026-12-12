@@ -694,7 +694,7 @@ impl Make {
             }
             AssignOp::Shell => {
                 let cmd = self.expand(rhs)?;
-                let v = self.run_shell(&cmd)?;
+                let v = self.run_shell(&cmd, false)?;
                 self.vars.set(&name, v, Flavor::Recursive, origin);
             }
             AssignOp::Append => match self.vars.get(&name).cloned() {

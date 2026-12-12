@@ -461,7 +461,7 @@ impl Make {
     }
 
     /// `$(shell cmd)` and `!=`: run, capture stdout, newlines become spaces, trailing newlines dropped.
-    pub fn run_shell(&mut self, cmd: &str) -> R<String> {
+    pub fn run_shell(&mut self, cmd: &str, strip_all: bool) -> R<String> {
         if cmd.trim().is_empty() {
             return Ok(String::new());
         }
@@ -486,7 +486,9 @@ impl Make {
                 self.vars.set(".SHELLSTATUS", code.to_string(), Flavor::Simple, Origin::Override);
                 let text = String::from_utf8_lossy(&o.stdout).into_owned();
                 let text = text.replace("\r\n", "\n");
-                Ok(text.trim_end_matches('\n').replace('\n', " "))
+                // `$(shell)` drops every trailing newline, `!=` only the last one.
+                let kept = if strip_all { text.trim_end_matches('\n') } else { text.strip_suffix('\n').unwrap_or(&text) };
+                Ok(kept.replace('\n', " "))
             }
             Err(e) => {
                 self.err(&messages::exec_failed(&self.label(), &prog, &io_message(&e)));

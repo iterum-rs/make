@@ -1,0 +1,2 @@
+description = "!= drops only the last trailing newline"
+args = []

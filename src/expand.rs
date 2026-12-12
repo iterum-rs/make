@@ -650,7 +650,7 @@ impl Make {
                 self.out(&a[0]);
                 String::new()
             }
-            "shell" => self.run_shell(&a[0])?,
+            "shell" => self.run_shell(&a[0], true)?,
             "eval" => {
                 self.eval_string(&a[0])?;
                 String::new()
