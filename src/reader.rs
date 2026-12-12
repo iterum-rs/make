@@ -601,10 +601,12 @@ impl Make {
                 if matches!(k2, "define" | "override" | "private") && !starts_with_op(r2) {
                     return self.directive(k2, r2, src, overriding, Some(on));
                 }
-                if on {
-                    if let Some((l, op, r)) = split_assignment(rest) {
+                {
+                    // A single name takes the assignment; several names are just a list (the `=` and the
+                    // value words are then names too).
+                    if let Some((l, op, r)) = split_assignment(rest).filter(|(l, _, _)| words(l).len() <= 1) {
                         let name = self.assign_value(l, op, r.trim_start(), origin, false)?;
-                        self.vars.set_export(&name, true);
+                        self.vars.set_export(&name, on);
                         return Ok(true);
                     }
                 }
