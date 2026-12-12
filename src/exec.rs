@@ -446,7 +446,12 @@ impl Make {
         let shell = self.lookup("SHELL")?;
         let flags = self.lookup(".SHELLFLAGS")?;
         // An empty `SHELL` is not replaced: the first word of `.SHELLFLAGS` becomes the program.
-        let mut argv: Vec<String> = words(&shell).into_iter().map(String::from).collect();
+        // Once `.ONESHELL` has been read, `SHELL` is the program name as a whole: no splitting at blanks.
+        let mut argv: Vec<String> = if self.rules.oneshell && !shell.is_empty() {
+            vec![shell.clone()]
+        } else {
+            words(&shell).into_iter().map(String::from).collect()
+        };
         argv.extend(words(&flags).into_iter().map(String::from));
         Ok(argv)
     }

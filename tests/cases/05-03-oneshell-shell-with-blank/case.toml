@@ -1,0 +1,2 @@
+description = "5.3.1 .ONESHELL: SHELL is one program name, blanks included"
+args = ["a"]
