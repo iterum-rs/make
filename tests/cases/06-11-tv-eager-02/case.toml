@@ -1,0 +1,2 @@
+description = "6.11 target-specific := ::= != are evaluated when read, in the target scope (2)"
+args = []

@@ -1793,7 +1793,7 @@ impl Make {
     }
 
     /// Apply the target-specific variables in force; returns what to restore afterwards.
-    fn apply_scope(&mut self) -> R<Vec<(String, Option<crate::vars::Var>)>> {
+    pub(crate) fn apply_scope(&mut self) -> R<Vec<(String, Option<crate::vars::Var>)>> {
         let mut saved = Vec::new();
         for (tv, depth) in self.scope.clone() {
             if tv.private && depth != self.scope_depth {

@@ -926,19 +926,53 @@ impl Make {
             }
             if let Some((lhs_v, op, rhs_v)) = split_assignment(body) {
                 let targets_s = self.expand(lhs)?;
-                // `:=` and `:::=` evaluate their value when the line is read; it is kept with `$` doubled so
-                // that assigning it later restores the same text.
-                let (op, rhs_text) = match op {
-                    AssignOp::Simple => (op, self.expand(rhs_v.trim_start())?.replace('$', "$$")),
-                    AssignOp::Escaped => (AssignOp::Recursive, self.expand(rhs_v.trim_start())?.replace('$', "$$")),
-                    _ => (op, rhs_v.trim_start().to_string()),
-                };
-                let tv = TVar { name: lhs_v.trim().to_string(), op, rhs: rhs_text, overriding, private, export };
+                // `:=`, `:::=` and `!=` are evaluated when the line is read, with the target-specific
+                // variables the target already has; the value is kept with `$` doubled so that assigning it
+                // later restores the same text.
+                let eager = matches!(op, AssignOp::Simple | AssignOp::Escaped | AssignOp::Shell);
                 for t in words(&targets_s).into_iter().map(norm_name) {
+                    let (mut op, mut rhs_text) = (op, rhs_v.trim_start().to_string());
+                    if eager {
+                        let prior: Vec<(TVar, usize)> = if t.contains('%') {
+                            Vec::new()
+                        } else {
+                            let d = self.scope_depth;
+                            self.rules.get(&t).map(|e| e.vars.iter().cloned().map(|v| (v, d)).collect()).unwrap_or_default()
+                        };
+                        let saved_scope = std::mem::replace(&mut self.scope, prior);
+                        let applied = self.apply_scope();
+                        let evaluated = match applied {
+                            Ok(undo) => {
+                                let r = self.expand(rhs_v.trim_start()).and_then(|e| match op {
+                                    AssignOp::Shell => self.run_shell(&e, false),
+                                    _ => Ok(e),
+                                });
+                                for (n, v) in undo.into_iter().rev() {
+                                    self.restore(&n, v);
+                                }
+                                r
+                            }
+                            Err(e) => Err(e),
+                        };
+                        self.scope = saved_scope;
+                        let v = evaluated?;
+                        match op {
+                            AssignOp::Shell => {
+                                op = AssignOp::Recursive;
+                                rhs_text = v;
+                            }
+                            AssignOp::Escaped => {
+                                op = AssignOp::Recursive;
+                                rhs_text = v.replace('$', "$$");
+                            }
+                            _ => rhs_text = v.replace('$', "$$"),
+                        }
+                    }
+                    let tv = TVar { name: lhs_v.trim().to_string(), op, rhs: rhs_text, overriding, private, export };
                     if t.contains('%') {
-                        self.rules.pattern_vars.push((t, tv.clone()));
+                        self.rules.pattern_vars.push((t, tv));
                     } else {
-                        self.rules.entry(&t).vars.push(tv.clone());
+                        self.rules.entry(&t).vars.push(tv);
                     }
                 }
                 ctx.rule = None;
