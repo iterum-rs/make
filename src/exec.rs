@@ -1531,6 +1531,22 @@ impl Make {
         }
         let mut member_mt: HashMap<String, Option<SystemTime>> = HashMap::new();
         for mut r in rules {
+            // A rule without a recipe searches the implicit rules on its own.
+            let mut stem: Option<String> = None;
+            if r.recipe.is_empty() && !phony && !walk.no_implicit.contains(name) {
+                let shown_name = name.to_string();
+                if let Some(c) = self.find_implicit(walk, &shown_name, 0, &mut Vec::new()) {
+                    let pr = &self.rules.patterns[c.rule];
+                    if pr.terminal {
+                        walk.no_implicit.extend(c.prereqs.iter().chain(c.order.iter()).cloned());
+                    }
+                    r.recipe = pr.recipe.clone();
+                    r.prereqs.extend(c.prereqs.iter().cloned());
+                    r.order_only.extend(c.order.iter().cloned());
+                    stem = Some(c.stem.clone());
+                    walk.implicit.insert(name.to_string());
+                }
+            }
             if r.deferred {
                 let at = r.prereqs.len();
                 let line = crate::rules::DepLine { normal: r.prereqs.clone(), order: r.order_only.clone(), deferred: true, ..Default::default() };
@@ -1604,7 +1620,7 @@ impl Make {
                 outcome.remade = true;
                 self.touch_skipped = 0;
                 self.set_trace_reason(phony, own.is_some(), &newer);
-                let ran = self.run_recipe(name, &r.recipe, &normal, &newer, &order, None);
+                let ran = self.run_recipe(name, &r.recipe, &normal, &newer, &order, stem.as_deref());
                 if ran.is_ok() && self.opts.touch && !phony && self.touch_skipped > 0 {
                     self.touch_file(name);
                 }

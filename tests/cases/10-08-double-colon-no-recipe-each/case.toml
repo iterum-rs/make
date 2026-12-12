@@ -1,0 +1,2 @@
+description = "each recipe-less :: rule runs the pattern recipe with its own prerequisites"
+args = []
