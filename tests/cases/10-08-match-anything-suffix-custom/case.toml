@@ -1,0 +1,2 @@
+description = "suffix added with .SUFFIXES blocks the non-terminal match-anything rule"
+args = []

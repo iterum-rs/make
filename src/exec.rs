@@ -517,7 +517,8 @@ impl Make {
         let mut best: Option<Chosen> = None;
         let se_acc = if self.rules.second_expansion { self.explicit_expanded(name) } else { (Vec::new(), Vec::new()) };
         // A name some ordinary implicit target matches never falls back to a non-terminal match-anything rule.
-        let typed = (0..self.rules.patterns.len()).any(|i| {
+        // Every known suffix is such a type too, even when no rule has it as a target.
+        let typed = self.rules.suffixes.iter().any(|s| s.len() > 1 && base.len() > s.len() && base.ends_with(s.as_str())) || (0..self.rules.patterns.len()).any(|i| {
             self.rule_enabled(i)
                 && self.rules.patterns[i].targets.iter().any(|tp| {
                     tp != "%" && crate::expand::pat_stem(tp, if tp.contains('/') { name } else { base }).is_some()

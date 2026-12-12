@@ -1,0 +1,2 @@
+description = "non-terminal match-anything rule skips names with a known suffix (.h)"
+args = []
