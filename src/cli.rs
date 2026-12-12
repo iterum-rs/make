@@ -9,6 +9,8 @@ pub struct Options {
     pub goals: Vec<String>,
     /// `NAME=value` style arguments, verbatim (parsed later like makefile assignments).
     pub assignments: Vec<String>,
+    /// Each command-line variable as its definition ended up (`NAME=value`, `NAME:=value`), for `MAKEFLAGS`.
+    pub canonical: std::collections::HashMap<String, String>,
     pub dry_run: bool,
     pub question: bool,
     pub silent: bool,
@@ -114,6 +116,8 @@ impl Options {
         let mut out: Vec<String> = Vec::new();
         for a in &self.assignments {
             let n = name_of(a);
+            // Once the variables are defined, GNU make lists what they ended up as.
+            let a = n.as_ref().and_then(|n| self.canonical.get(n)).unwrap_or(a);
             match names.iter().position(|m| *m == n) {
                 Some(i) => out[i] = a.clone(),
                 None => {
@@ -147,7 +151,7 @@ impl Options {
 
     /// The command-line definitions as `MAKEOVERRIDES` lists them.
     pub fn overrides(&self) -> String {
-        self.flag_assignments().join(" ").replace('$', "$$")
+        self.flag_assignments().iter().map(|a| a.replace('\\', "\\\\").replace(' ', "\\ ")).collect::<Vec<_>>().join(" ").replace('$', "$$")
     }
 
     /// The value of `MFLAGS`.

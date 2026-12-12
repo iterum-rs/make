@@ -270,7 +270,15 @@ impl Make {
                 if name != "SHELL" || std::env::var_os("SHELL").is_none() {
                     self.vars.set_export(&name, true);
                 }
+                if let Some(v) = self.vars.get(&name) {
+                    let op = if v.flavor == vars::Flavor::Simple { ":=" } else { "=" };
+                    let text = format!("{name}{op}{}", v.value);
+                    self.opts.canonical.insert(name, text);
+                }
             }
+        }
+        if !self.opts.canonical.is_empty() {
+            self.set_flag_variables();
         }
         Ok(())
     }

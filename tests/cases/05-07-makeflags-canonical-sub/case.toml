@@ -1,0 +1,2 @@
+description = "5.7.3 a sub-make reads the command-line variables back from MAKEFLAGS"
+args = ["all", "A=a b", "B= x\\ y ", "C+= z", "D:=$$(A)"]

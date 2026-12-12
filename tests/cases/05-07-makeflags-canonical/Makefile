@@ -1,0 +1,2 @@
+all: ; @:
+$(info [$(MAKEOVERRIDES)] [$(MAKEFLAGS)])
