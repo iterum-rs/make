@@ -248,6 +248,15 @@ fn cmp_bigint(a: &(bool, String), b: &(bool, String)) -> std::cmp::Ordering {
     }
 }
 
+/// Error for an index argument that did not parse: a well-formed number too big for 64 bits is "out of range".
+fn bad_index(loc: Option<&crate::state::Loc>, label: &str, which: &str, func: &str, n: &str) -> Fatal {
+    let digits = n.strip_prefix(['+', '-']).unwrap_or(n);
+    if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) {
+        return messages::invalid_arg_raw(loc, label, which, func, &format!("{n}' out of range"));
+    }
+    messages::invalid_arg(loc, label, which, func, n)
+}
+
 fn dir_of(w: &str) -> String {
     match w.rfind('/') {
         Some(p) => w[..=p].to_string(),
@@ -557,11 +566,7 @@ impl Make {
             "word" => {
                 let n = a[0].trim();
                 let Ok(k) = n.parse::<i64>() else {
-                    if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) {
-                        let shown = format!("{n}' out of range");
-                        return self.fail(|l, lab| messages::invalid_arg_raw(l, lab, "first", "word", &shown));
-                    }
-                    return self.fail(|l, lab| messages::invalid_arg(l, lab, "first", "word", n));
+                    return self.fail(|l, lab| bad_index(l, lab, "first", "word", n));
                 };
                 if k <= 0 {
                     return self.fail(messages::word_zero);
@@ -571,10 +576,10 @@ impl Make {
             "wordlist" => {
                 let (s, e) = (a[0].trim(), a[1].trim());
                 let Ok(si) = s.parse::<i64>() else {
-                    return self.fail(|l, lab| messages::invalid_arg(l, lab, "first", "wordlist", s));
+                    return self.fail(|l, lab| bad_index(l, lab, "first", "wordlist", s));
                 };
                 let Ok(ei) = e.parse::<i64>() else {
-                    return self.fail(|l, lab| messages::invalid_arg(l, lab, "second", "wordlist", e));
+                    return self.fail(|l, lab| bad_index(l, lab, "second", "wordlist", e));
                 };
                 if si < 0 || ei < 0 {
                     let (w, v) = if si < 0 { ("first", s) } else { ("second", e) };
