@@ -1,0 +1,2 @@
+description = "a pattern rule of the makefile beats a built-in one with the same stem, the first user rule wins"
+args = ["foo.o"]

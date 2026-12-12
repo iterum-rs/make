@@ -538,7 +538,9 @@ impl Make {
                 if tp == "%" && depth > 0 {
                     continue;
                 }
-                if best.as_ref().is_some_and(|b| b.stem.len() <= stem.len()) {
+                // On equal stems the first rule wins, but a rule of the makefile beats a built-in one.
+                let displaces = |b: &Chosen| b.stem.len() == stem.len() && self.rules.patterns[b.rule].builtin && !rule.builtin;
+                if best.as_ref().is_some_and(|b| b.stem.len() <= stem.len() && !displaces(b)) {
                     continue;
                 }
                 let sub = |w: &String| w.replacen('%', &stem, 1);
