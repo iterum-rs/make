@@ -1,0 +1,2 @@
+description = "file with no text creates an empty file, empty text writes a newline"
+args = []

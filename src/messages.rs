@@ -291,3 +291,21 @@ pub fn static_mismatch(loc: &Loc, target: &str) -> String {
 pub fn extraneous_text(loc: &Loc, directive: &str) -> String {
     format!("{loc}: extraneous text after '{directive}' directive")
 }
+
+pub fn file_invalid_op(loc: Option<&Loc>, label: &str, op: &str) -> Fatal {
+    fatal(loc, label, &format!("file: invalid file operation: {op}"))
+}
+
+pub fn file_missing_name(loc: Option<&Loc>, label: &str) -> Fatal {
+    fatal(loc, label, "file: missing filename")
+}
+
+pub fn file_too_many(loc: Option<&Loc>, label: &str) -> Fatal {
+    fatal(loc, label, "file: too many arguments")
+}
+
+pub fn file_io(loc: Option<&Loc>, label: &str, what: &str, name: &str, e: &std::io::Error) -> Fatal {
+    let s = e.to_string();
+    let msg = s.find(" (os error").map_or(s.as_str(), |p| &s[..p]);
+    fatal(loc, label, &format!("{what}: {name}: {msg}"))
+}

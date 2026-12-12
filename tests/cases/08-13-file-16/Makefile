@@ -1,0 +1,2 @@
+all:
+	@$(file >nodir/o)

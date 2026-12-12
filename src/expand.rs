@@ -44,6 +44,7 @@ const FUNCS: &[(&str, usize, usize)] = &[
     ("info", 1, 1),
     ("shell", 1, 1),
     ("eval", 1, 1),
+    ("file", 1, 2),
     ("let", 3, 3),
     ("intcmp", 2, 5),
 ];
@@ -488,6 +489,7 @@ impl Make {
                 Ok(last)
             }
             "foreach" => self.f_foreach(&args),
+            "file" => self.f_file(&args),
             "let" => self.f_let(&args),
             "intcmp" => {
                 let mut side = [(); 2].map(|_| (false, String::new()));
@@ -655,6 +657,65 @@ impl Make {
             }
             _ => String::new(),
         })
+    }
+
+    /// `$(file >f,text)`, `$(file >>f,text)` write a line; `$(file <f)` reads the whole file.
+    fn f_file(&mut self, args: &[&str]) -> R<String> {
+        use std::io::{Read, Write};
+        let op = self.expand(args[0])?;
+        let op = op.trim_start_matches(|c: char| c.is_ascii_whitespace());
+        let (mode, rest) = if let Some(r) = op.strip_prefix(">>") {
+            ('a', r)
+        } else if let Some(r) = op.strip_prefix('>') {
+            ('w', r)
+        } else if let Some(r) = op.strip_prefix('<') {
+            ('r', r)
+        } else {
+            return self.fail(|l, lab| messages::file_invalid_op(l, lab, op));
+        };
+        let name = rest.split_ascii_whitespace().next().unwrap_or("");
+        if name.is_empty() {
+            return self.fail(messages::file_missing_name);
+        }
+        if mode == 'r' {
+            if args.len() > 1 {
+                return self.fail(messages::file_too_many);
+            }
+            return match std::fs::File::open(name) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+                Err(e) => self.fail(|l, lab| messages::file_io(l, lab, "open", name, &e)),
+                Ok(mut f) => {
+                    let mut buf = Vec::new();
+                    if let Err(e) = f.read_to_end(&mut buf) {
+                        return self.fail(|l, lab| messages::file_io(l, lab, "read", name, &e));
+                    }
+                    let mut text = String::from_utf8_lossy(&buf).into_owned();
+                    // One trailing newline goes, together with the carriage return before it.
+                    if text.ends_with('\n') {
+                        text.pop();
+                        if text.ends_with('\r') {
+                            text.pop();
+                        }
+                    }
+                    Ok(text)
+                }
+            };
+        }
+        let text = match args.get(1) {
+            Some(a) => Some(self.expand(a)?),
+            None => None,
+        };
+        let mut oo = std::fs::OpenOptions::new();
+        if mode == 'a' { oo.append(true).create(true) } else { oo.write(true).create(true).truncate(true) };
+        match oo.open(name) {
+            Err(e) => self.fail(|l, lab| messages::file_io(l, lab, "open", name, &e)),
+            Ok(mut f) => {
+                if let Some(t) = text {
+                    let _ = f.write_all(t.as_bytes()).and_then(|_| f.write_all(b"\n"));
+                }
+                Ok(String::new())
+            }
+        }
     }
 
     fn f_let(&mut self, args: &[&str]) -> R<String> {
