@@ -49,6 +49,10 @@ pub struct Make {
     pub env_stack: Vec<String>,
     /// While the lines of a recipe are expanded: where its first command is (a rule read then is an error).
     pub recipe_loc: Option<Loc>,
+    /// `.EXPORT_ALL_VARIABLES:` was read; it applies once every makefile is read.
+    pub export_all_target: bool,
+    /// Every makefile has been read.
+    pub read_done: bool,
     pub shadow: Vec<(String, Option<crate::vars::Var>)>,
     /// Count of command lines run (or printed under `-n`).
     pub ran: u64,
@@ -110,6 +114,8 @@ impl Make {
             recipe_prefix: '\t',
             private_flag: false,
             shadow: Vec::new(),
+            read_done: false,
+            export_all_target: false,
             recipe_loc: None,
             recipe_env: None,
             env_stack: Vec::new(),

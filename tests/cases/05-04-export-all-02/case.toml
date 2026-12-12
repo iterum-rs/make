@@ -1,0 +1,2 @@
+description = ".EXPORT_ALL_VARIABLES applies once the makefiles are read"
+args = []

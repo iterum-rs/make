@@ -1,0 +1,2 @@
+description = "bare export leaves built-in variables out of the environment"
+args = []

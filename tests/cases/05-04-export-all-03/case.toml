@@ -1,0 +1,2 @@
+description = "an explicit export still passes a built-in variable"
+args = []

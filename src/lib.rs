@@ -180,7 +180,7 @@ impl Make {
         if std::env::var_os("GNUMAKEFLAGS").is_some() {
             self.set_builtin("GNUMAKEFLAGS", "", Origin::Override);
         } else if !self.opts.no_builtin_vars {
-            self.set_builtin("GNUMAKEFLAGS", "", Origin::Default);
+            self.vars.set("GNUMAKEFLAGS", String::new(), Flavor::Recursive, Origin::Default);
         }
         let shell_origin = if std::env::var_os("SHELL").is_some() { Origin::File } else { Origin::Default };
         self.vars.set("SHELL", "/bin/sh".into(), Flavor::Recursive, shell_origin);
@@ -459,6 +459,10 @@ impl Make {
             }
         }
         self.loc = None;
+        self.read_done = true;
+        if self.export_all_target {
+            self.vars.export_all = true;
+        }
         if self.opts.warn_undefined && self.opts.no_builtin_vars && self.vars.get("GNUMAKEFLAGS").is_none() {
             // Observed: with `-R` GNU make itself looks `GNUMAKEFLAGS` up once the makefiles are read.
             self.err(&messages::warning(None, &self.label(), "warning: undefined variable 'GNUMAKEFLAGS'"));

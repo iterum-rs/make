@@ -1077,7 +1077,7 @@ impl Make {
                 ".EXPORT_ALL_VARIABLES"
                 | ".LOW_RESOLUTION_TIME" => {
                     if t == ".EXPORT_ALL_VARIABLES" {
-                        self.vars.export_all = true;
+                        self.export_all_target = true;
                     }
                 }
                 _ => {

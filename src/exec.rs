@@ -386,7 +386,8 @@ impl Make {
             .vars
             .iter()
             .filter(|(n, v)| {
-                let on = v.export.unwrap_or(all);
+                // Without an `export` of its own, a built-in or automatic variable is not passed on.
+                let on = v.export.unwrap_or(all && ((n.as_str() == "GNUMAKEFLAGS" && self.read_done) || !matches!(v.origin, Origin::Default | Origin::Automatic)));
                 let valid = n.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
                     && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
                 on && (valid || v.export == Some(true)) && !matches!(n.as_str(), "MAKEFLAGS" | "MFLAGS" | "MAKELEVEL" | "MAKE_RESTARTS")
