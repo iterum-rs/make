@@ -1,0 +1,2 @@
+description = "5.3.1 .SHELLFLAGS with a quoted perl program (ONESHELL)"
+args = ["a"]

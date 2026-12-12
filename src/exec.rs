@@ -452,7 +452,7 @@ impl Make {
         } else {
             words(&shell).into_iter().map(String::from).collect()
         };
-        argv.extend(words(&flags).into_iter().map(String::from));
+        argv.extend(quoted_words(&flags));
         Ok(argv)
     }
 
@@ -2065,6 +2065,56 @@ fn io_message(e: &std::io::Error) -> String {
 
 pub fn loc_of(file: &str, line: usize) -> Loc {
     Loc { file: file.to_string(), line }
+}
+
+/// Split `.SHELLFLAGS` at blanks, honouring single quotes, double quotes and backslashes like a shell
+/// does (the quotes are removed). Without any quote or backslash this is the plain word split.
+fn quoted_words(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut have = false;
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            c if c.is_whitespace() => {
+                if have {
+                    out.push(std::mem::take(&mut cur));
+                    have = false;
+                }
+            }
+            '\'' => {
+                have = true;
+                for q in chars.by_ref() {
+                    if q == '\'' {
+                        break;
+                    }
+                    cur.push(q);
+                }
+            }
+            '"' => {
+                have = true;
+                while let Some(q) = chars.next() {
+                    match q {
+                        '"' => break,
+                        '\\' if matches!(chars.peek(), Some('"' | '\\' | '$' | '`')) => cur.push(chars.next().unwrap_or('\\')),
+                        _ => cur.push(q),
+                    }
+                }
+            }
+            '\\' => {
+                have = true;
+                cur.push(chars.next().unwrap_or('\\'));
+            }
+            _ => {
+                have = true;
+                cur.push(c);
+            }
+        }
+    }
+    if have {
+        out.push(cur);
+    }
+    out
 }
 
 #[cfg(test)]

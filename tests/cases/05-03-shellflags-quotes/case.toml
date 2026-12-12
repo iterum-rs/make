@@ -1,0 +1,2 @@
+description = "5.3.1 .SHELLFLAGS words honour quotes and backslashes"
+args = ["a"]

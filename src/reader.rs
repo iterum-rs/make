@@ -945,10 +945,8 @@ impl Make {
                 tg.has_recipe = true;
                 // A new recipe takes the target out of the group of the old one.
                 // The old group keeps the member: its other members still list it (membership is asymmetric).
-                if tg.group.take().is_some() {
-                    if group.is_some() {
-                        regrouped.push(messages::overriding_group(&loc, &t));
-                    }
+                if tg.group.take().is_some() && group.is_some() {
+                    regrouped.push(messages::overriding_group(&loc, &t));
                 }
                 self.rules.entry(&t).group = group;
             }
