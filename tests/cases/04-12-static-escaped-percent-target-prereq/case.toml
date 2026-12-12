@@ -1,0 +1,2 @@
+description = "4.12 the literal a\\%%b prerequisite is not that target"
+args = ["all"]

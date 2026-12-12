@@ -1,0 +1,2 @@
+description = "4.12 a static rule target written a\\%%b is the name a%%b"
+args = ["a"]

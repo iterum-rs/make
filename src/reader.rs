@@ -1142,7 +1142,7 @@ impl Make {
             return Err(messages::fatal(Some(&l), &self.label(), "prerequisites cannot be defined in recipes"));
         }
         let targets_s = self.expand(lhs)?;
-        let targets: Vec<String> = crate::glob::expand_names(rule_words_at(&targets_s, false, true).iter().map(|w| norm_name(w)).collect(), false);
+        let mut targets: Vec<String> = crate::glob::expand_names(rule_words_at(&targets_s, false, true).iter().map(|w| norm_name(w)).collect(), false);
         let (static_pat, prereq_s) = match static_split {
             Some(c2) => (Some(norm_name(self.expand(&prereq_raw[..c2])?.trim())), self.expand(&prereq_raw[c2 + 1..])?),
             None => (None, self.expand(prereq_raw)?),
@@ -1160,7 +1160,7 @@ impl Make {
             // The targets are plain names there: an unescaped `%` mixes the two kinds of rule, `\%` is a `%`.
             let plain: Option<Vec<String>> = targets.iter().map(|t| crate::expand::unescape_percent(t)).collect();
             match plain {
-                Some(_) => {}
+                Some(names) => targets = names,
                 None => return self.fail(|l, lab| messages::fatal(l, lab, "mixed implicit and static pattern rules")),
             }
         }
