@@ -1804,6 +1804,16 @@ impl Make {
             let last = saved.len() - 1;
             saved[last].1 = self.vars.get(&saved[last].0).cloned();
             let origin = if tv.overriding { Origin::Override } else { Origin::File };
+            // Observed: a plain target-specific assignment replaces a file-level `override` and an
+            // environment variable `-e` has not yet beaten (only the command line outranks it).
+            if !tv.overriding {
+                let env_ov = self.vars.env_override;
+                if let Some(v) = self.vars.get_mut(&name) {
+                    if v.origin == Origin::Override || (env_ov && v.origin == Origin::Environment) {
+                        v.origin = Origin::File;
+                    }
+                }
+            }
             let here = self.loc.clone();
             if tv.loc.is_some() {
                 self.loc = tv.loc.clone();
