@@ -1,0 +1,3 @@
+description = "a pattern rule whose prerequisite is missing does not apply to an included file"
+args = []
+compare_tree = true

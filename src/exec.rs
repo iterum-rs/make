@@ -581,6 +581,13 @@ impl Make {
         best
     }
 
+    /// Whether the implicit rule search finds a rule for `name`.
+    pub fn has_implicit_rule(&mut self, name: &str) -> bool {
+        let mut walk = Walk::default();
+        self.fill_mentioned(&mut walk);
+        self.find_implicit(&walk, name, 0, &mut Vec::new()).is_some()
+    }
+
     /// Bring a makefile up to date (manual 3.5); true when its recipe ran.
     pub fn remake_makefile(&mut self, name: &str) -> R<Outcome> {
         let mut walk = Walk::default();

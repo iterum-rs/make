@@ -374,13 +374,13 @@ impl Make {
 
     /// Whether a makefile has a rule that may rebuild it. Double-colon rules without prerequisites never do
     /// (observed on GNU make), which also avoids restarting forever.
-    fn remakes(&self, name: &str) -> bool {
+    fn remakes(&mut self, name: &str) -> bool {
         if self.rules.phony.contains(name) {
             return false;
         }
         match self.rules.get(name) {
             Some(t) => t.dc.is_empty() || t.dc.iter().any(|d| !d.prereqs.is_empty()),
-            None => self.rules.get(".DEFAULT").is_some(),
+            None => self.rules.get(".DEFAULT").is_some() || self.has_implicit_rule(name),
         }
     }
 
