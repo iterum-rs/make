@@ -1,0 +1,2 @@
+description = "tilde and hash on a later line are not special after a joined newline"
+args = []

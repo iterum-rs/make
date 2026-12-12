@@ -24,7 +24,7 @@ const SHELL_META: &str = "\"`$|&;<>(){}[]*?~!^#\n";
 /// Splits a command into the words the shell would give a program, handling single quotes and backslash
 /// escapes itself. `None` when the shell is needed: an unquoted metacharacter, an unterminated quote, an
 /// assignment or a shell builtin as the first word.
-fn direct_words(cmd: &str) -> Option<Vec<String>> {
+fn direct_words(cmd: &str, newline_in_word: bool) -> Option<Vec<String>> {
     let mut out: Vec<String> = Vec::new();
     let mut cur = String::new();
     let mut have = false;
@@ -58,7 +58,7 @@ fn direct_words(cmd: &str) -> Option<Vec<String>> {
                     None => have = true,
                 }
             }
-            c if SHELL_META.contains(c) => return None,
+            c if SHELL_META.contains(c) && !(newline_in_word && c == '\n') => return None,
             c => {
                 if c == '=' && out.is_empty() {
                     eq_unquoted = true;
@@ -441,12 +441,12 @@ impl Make {
     /// The command to run for `cmd`: the program executed directly when the shell is the default one and the
     /// text has nothing the shell would interpret, otherwise `SHELL .SHELLFLAGS cmd`. Also returns the program name
     /// used in "cannot execute" messages.
-    fn shell_command(&mut self, cmd: &str) -> R<(Command, String)> {
+    fn shell_command(&mut self, cmd: &str, newline_in_word: bool) -> R<(Command, String)> {
         let mut argv = self.shell_and_flags()?;
         if self.dash_prefix && argv.get(1).is_some_and(|f| f == "-ec") {
             argv[1] = "-c".into();
         }
-        let direct = if argv == ["/bin/sh", "-c"] { direct_words(cmd) } else { None };
+        let direct = if argv == ["/bin/sh", "-c"] { direct_words(cmd, newline_in_word) } else { None };
         let (mut c, prog);
         if let Some(ws) = direct {
             c = Command::new(&ws[0]);
@@ -465,9 +465,13 @@ impl Make {
         if cmd.trim().is_empty() {
             return Ok(String::new());
         }
+        // Without shell metacharacters the text is run directly and a newline stays inside its word; with
+        // some, the shell gets the text with its newlines removed.
+        let meta = direct_words(cmd, true).is_none();
+        let cmd = &if meta { remove_newlines(cmd) } else { cmd.to_string() };
         self.flush();
         let env = self.build_env()?;
-        let (mut c, prog) = self.shell_command(cmd)?;
+        let (mut c, prog) = self.shell_command(cmd, !meta)?;
         let out = c
             .env_clear()
             .envs(env)
@@ -481,7 +485,8 @@ impl Make {
                 let code = o.status.code().unwrap_or_else(|| 128 + o.status.signal().unwrap_or(9));
                 self.vars.set(".SHELLSTATUS", code.to_string(), Flavor::Simple, Origin::Override);
                 let text = String::from_utf8_lossy(&o.stdout).into_owned();
-                Ok(text.replace("\r\n", "\n").trim_end_matches('\n').replace('\n', " "))
+                let text = text.replace("\r\n", "\n");
+                Ok(text.trim_end_matches('\n').replace('\n', " "))
             }
             Err(e) => {
                 self.err(&messages::exec_failed(&self.label(), &prog, &io_message(&e)));
@@ -1902,7 +1907,7 @@ impl Make {
             self.recipe_env = Some(self.build_env()?);
         }
         let env = self.recipe_env.clone().unwrap_or_default();
-        let (mut c, prog) = self.shell_command(cmd)?;
+        let (mut c, prog) = self.shell_command(cmd, false)?;
         c.env_clear().envs(env);
         match c.status() {
             Ok(st) => {
@@ -1938,6 +1943,25 @@ impl RecipeError {
     }
 }
 
+/// The text handed to the shell by `$(shell)`: newlines vanish, except after a backslash (a continuation).
+fn remove_newlines(cmd: &str) -> String {
+    let mut out = String::with_capacity(cmd.len());
+    let mut it = cmd.chars();
+    while let Some(c) = it.next() {
+        match c {
+            '\\' => {
+                out.push(c);
+                if let Some(n) = it.next() {
+                    out.push(n);
+                }
+            }
+            '\n' => {}
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
 /// `No such file or directory` rather than Rust's `... (os error 2)`.
 fn io_message(e: &std::io::Error) -> String {
     let s = e.to_string();
@@ -1956,7 +1980,7 @@ mod direct_tests {
     use super::direct_words;
 
     fn dw(s: &str) -> Option<Vec<String>> {
-        direct_words(s)
+        direct_words(s, false)
     }
 
     #[test]

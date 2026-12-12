@@ -1,0 +1,2 @@
+description = "newline in a command without metacharacters stays in its word"
+args = []

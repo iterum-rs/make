@@ -1,0 +1,2 @@
+description = "unquoted bracket on a later line is a metacharacter"
+args = []

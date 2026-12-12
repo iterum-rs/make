@@ -1,0 +1,2 @@
+description = "shell if/fi split on lines fails when newlines are removed"
+args = []

@@ -1,0 +1,2 @@
+description = "newlines are removed from a command with metacharacters"
+args = []
