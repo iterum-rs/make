@@ -1035,7 +1035,7 @@ impl Make {
         let static_split = find_top(prereq_raw, b':');
         let inline: Option<String> = semi.map(|p| {
             // The recipe text keeps its comments: take it from the line before comment stripping.
-            let offset = line.len() - after.len() + p + 1;
+            let offset = find_top(joined, b';').unwrap_or(line.len() - after.len() + p) + 1;
             // Backslash-newlines of the recipe are kept (they show under `-n`), the tab of a continued line goes.
             if raw.contains("\\\n") {
                 if let Some(want) = joined.get(..offset) {
