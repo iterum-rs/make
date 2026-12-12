@@ -1,0 +1,2 @@
+description = "5.1 A recipe line of only backslash-newline is empty: -n finds nothing to do"
+args = ["-n"]

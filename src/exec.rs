@@ -78,6 +78,20 @@ fn direct_words(cmd: &str, newline_in_word: bool) -> Option<Vec<String>> {
     Some(out)
 }
 
+/// A command with nothing but blanks and backslash-newlines (after its prefixes) runs nothing.
+fn blank_command(s: &str) -> bool {
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\\' && matches!(chars.peek(), Some('\n') | None) {
+            continue;
+        }
+        if !c.is_whitespace() {
+            return false;
+        }
+    }
+    true
+}
+
 /// `$*` of an explicit rule: the target minus a recognised suffix, else empty.
 fn explicit_stem(suffixes: &[String], target: &str) -> String {
     suffixes
@@ -1846,7 +1860,7 @@ impl Make {
                 }
                 s = &s[c.len_utf8()..];
             }
-            if s.trim().is_empty() {
+            if blank_command(s) {
                 if self.opts.touch {
                     self.touch_skipped += 1;
                 }
