@@ -49,8 +49,13 @@ const FUNCS: &[(&str, usize, usize)] = &[
     ("intcmp", 2, 5),
 ];
 
+/// The blanks of the C locale: space, tab, newline, vertical tab, form feed and carriage return.
+pub fn is_ws(c: char) -> bool {
+    matches!(c, ' ' | '\t' | '\n' | '\x0b' | '\x0c' | '\r')
+}
+
 pub fn words(s: &str) -> Vec<&str> {
-    s.split_ascii_whitespace().collect()
+    s.split(is_ws).filter(|w| !w.is_empty()).collect()
 }
 
 /// Index of the bracket closing the one opened just before `start`, counting only `open`/`close`.
@@ -205,7 +210,7 @@ fn words_escaped(s: &str) -> Vec<String> {
                 cur.push(n);
             }
             have = true;
-        } else if c.is_ascii_whitespace() {
+        } else if is_ws(c) {
             if have {
                 out.push(std::mem::take(&mut cur));
                 have = false;
@@ -223,7 +228,7 @@ fn words_escaped(s: &str) -> Vec<String> {
 
 /// Parse an integer argument of `intcmp`: optional sign and digits, any size, as (negative, magnitude digits).
 fn parse_bigint(s: &str) -> Option<(bool, String)> {
-    let t = s.trim_matches(|c: char| c.is_ascii_whitespace());
+    let t = s.trim_matches(is_ws);
     let (neg, digits) = match t.as_bytes().first() {
         Some(b'-') => (true, &t[1..]),
         Some(b'+') => (false, &t[1..]),
@@ -347,7 +352,7 @@ impl Make {
     }
 
     fn unterminated<T>(&self, inner: &str) -> R<T> {
-        let first = inner.split(|c: char| c.is_whitespace()).next().unwrap_or("");
+        let first = inner.split(is_ws).next().unwrap_or("");
         let loc = self.expanding_locs.last().cloned().flatten().or_else(|| self.loc.clone());
         let label = self.label();
         if FUNCS.iter().any(|f| f.0 == first) {
@@ -358,10 +363,10 @@ impl Make {
     }
 
     fn expand_ref(&mut self, inner: &str, open: u8) -> R<String> {
-        if let Some(p) = inner.find(|c: char| c.is_ascii_whitespace()) {
+        if let Some(p) = inner.find(is_ws) {
             let name = &inner[..p];
             if let Some(&(_, min, max)) = FUNCS.iter().find(|f| f.0 == name) {
-                let rest = inner[p..].trim_start_matches(|c: char| c.is_ascii_whitespace());
+                let rest = inner[p..].trim_start_matches(is_ws);
                 return self.call_function(name, rest, open, min, max);
             }
         }
@@ -461,7 +466,7 @@ impl Make {
             // Lazily evaluated arguments.
             "if" => {
                 let c = self.expand(args[0])?;
-                if !c.trim().is_empty() {
+                if !c.trim_matches(is_ws).is_empty() {
                     self.expand(args[1])
                 } else if args.len() > 2 {
                     self.expand(args[2])
@@ -472,7 +477,7 @@ impl Make {
             "or" => {
                 for a in &args {
                     let v = self.expand(a)?;
-                    if !v.trim().is_empty() {
+                    if !v.trim_matches(is_ws).is_empty() {
                         return Ok(v);
                     }
                 }
@@ -482,7 +487,7 @@ impl Make {
                 let mut last = String::new();
                 for a in &args {
                     last = self.expand(a)?;
-                    if last.trim().is_empty() {
+                    if last.trim_matches(is_ws).is_empty() {
                         return Ok(String::new());
                     }
                 }
@@ -499,11 +504,11 @@ impl Make {
                     match parse_bigint(&v) {
                         Some(n) => side[k] = n,
                         None => {
-                            let shown = v.trim_matches(|c: char| c.is_ascii_whitespace()).to_string();
+                            let shown = v.trim_matches(is_ws).to_string();
                             return self.fail(|l, lab| messages::non_numeric(l, lab, w, "intcmp", &shown));
                         }
                     }
-                    raw.push(v.trim_matches(|c: char| c.is_ascii_whitespace()).to_string());
+                    raw.push(v.trim_matches(is_ws).to_string());
                 }
                 use std::cmp::Ordering::*;
                 let ord = cmp_bigint(&side[0], &side[1]);
@@ -566,7 +571,7 @@ impl Make {
                 v.join(" ")
             }
             "word" => {
-                let n = a[0].trim();
+                let n = a[0].trim_matches(is_ws);
                 let Ok(k) = n.parse::<i64>() else {
                     return self.fail(|l, lab| bad_index(l, lab, "first", "word", n));
                 };
@@ -576,7 +581,7 @@ impl Make {
                 words(&a[1]).get(k as usize - 1).map(|s| s.to_string()).unwrap_or_default()
             }
             "wordlist" => {
-                let (s, e) = (a[0].trim(), a[1].trim());
+                let (s, e) = (a[0].trim_matches(is_ws), a[1].trim_matches(is_ws));
                 let Ok(si) = s.parse::<i64>() else {
                     return self.fail(|l, lab| bad_index(l, lab, "first", "wordlist", s));
                 };
@@ -593,7 +598,7 @@ impl Make {
                 // The result is a slice of the text: the blanks between the words kept are not touched.
                 let text = a[2].as_str();
                 let spans: Vec<(usize, usize)> = text
-                    .split(|c: char| c.is_ascii_whitespace())
+                    .split(is_ws)
                     .scan(0usize, |pos, w| {
                         let start = *pos;
                         *pos += w.len() + 1;
@@ -675,7 +680,7 @@ impl Make {
     fn f_file(&mut self, args: &[&str]) -> R<String> {
         use std::io::{Read, Write};
         let op = self.expand(args[0])?;
-        let op = op.trim_start_matches(|c: char| c.is_ascii_whitespace());
+        let op = op.trim_start_matches(is_ws);
         let (mode, rest) = if let Some(r) = op.strip_prefix(">>") {
             ('a', r)
         } else if let Some(r) = op.strip_prefix('>') {
@@ -685,7 +690,7 @@ impl Make {
         } else {
             return self.fail(|l, lab| messages::file_invalid_op(l, lab, op));
         };
-        let name = rest.split_ascii_whitespace().next().unwrap_or("");
+        let name = rest.split(is_ws).find(|w| !w.is_empty()).unwrap_or("");
         if name.is_empty() {
             return self.fail(messages::file_missing_name);
         }
@@ -734,14 +739,14 @@ impl Make {
         let names: Vec<String> = words(&self.expand(args[0])?).into_iter().map(String::from).collect();
         let list = self.expand(args[1])?;
         let saved: Vec<(String, Option<crate::vars::Var>)> = names.iter().map(|n| (n.clone(), self.vars.get(n).cloned())).collect();
-        let mut rest = list.trim_start_matches(|c: char| c.is_ascii_whitespace());
+        let mut rest = list.trim_start_matches(is_ws);
         for (k, n) in names.iter().enumerate() {
             let val = if k + 1 == names.len() {
                 std::mem::take(&mut rest)
             } else {
-                let end = rest.find(|c: char| c.is_ascii_whitespace()).unwrap_or(rest.len());
+                let end = rest.find(is_ws).unwrap_or(rest.len());
                 let w = &rest[..end];
-                rest = rest[end..].trim_start_matches(|c: char| c.is_ascii_whitespace());
+                rest = rest[end..].trim_start_matches(is_ws);
                 w
             };
             let export = saved.iter().find(|(m, _)| m == n).and_then(|(_, v)| v.as_ref()).and_then(|v| v.export);
@@ -755,7 +760,7 @@ impl Make {
     }
 
     fn f_foreach(&mut self, args: &[&str]) -> R<String> {
-        let var = self.expand(args[0])?.split_ascii_whitespace().next().unwrap_or("").to_string();
+        let var = self.expand(args[0])?.split(is_ws).find(|w| !w.is_empty()).unwrap_or("").to_string();
         let list = self.expand(args[1])?;
         let saved = self.vars.remove(&var);
         let export = saved.as_ref().and_then(|v| v.export);
@@ -791,7 +796,7 @@ impl Make {
     }
 
     fn f_call(&mut self, args: &[&str]) -> R<String> {
-        let fname = self.expand(args[0])?.trim().to_string();
+        let fname = self.expand(args[0])?.trim_matches(is_ws).to_string();
         let mut params = vec![fname.clone()];
         for a in &args[1..] {
             params.push(self.expand(a)?);
@@ -801,13 +806,13 @@ impl Make {
             let given = &params[1..];
             if given.len() >= min && (max == 0 || given.len() <= max) && !matches!(fname.as_str(), "foreach" | "call") {
                 return match fname.as_str() {
-                    "if" => Ok(if !given[0].trim().is_empty() {
+                    "if" => Ok(if !given[0].trim_matches(is_ws).is_empty() {
                         given[1].clone()
                     } else {
                         given.get(2).cloned().unwrap_or_default()
                     }),
-                    "or" => Ok(given.iter().find(|g| !g.trim().is_empty()).cloned().unwrap_or_default()),
-                    "and" => Ok(if given.iter().all(|g| !g.trim().is_empty()) {
+                    "or" => Ok(given.iter().find(|g| !g.trim_matches(is_ws).is_empty()).cloned().unwrap_or_default()),
+                    "and" => Ok(if given.iter().all(|g| !g.trim_matches(is_ws).is_empty()) {
                         given.last().cloned().unwrap_or_default()
                     } else {
                         String::new()
