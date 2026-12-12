@@ -1,0 +1,2 @@
+description = "eval assignment reaches the global variable after the recipe"
+args = []

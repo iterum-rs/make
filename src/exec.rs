@@ -1708,7 +1708,9 @@ impl Make {
                 return Err(RecipeError::Fatal(f));
             }
         };
+        self.shadow = saved.clone();
         let result = self.run_lines(target, recipe);
+        let saved = std::mem::take(&mut self.shadow);
         for (n, v) in saved.into_iter().rev() {
             self.restore(&n, v);
         }

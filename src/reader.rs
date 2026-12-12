@@ -659,6 +659,21 @@ impl Make {
                 self.fail(messages::missing_separator)
             };
         }
+        if let Some(idx) = self.shadow.iter().position(|(n, _)| *n == name) {
+            // The recipe sees a target-specific value: the assignment goes to the global variable underneath.
+            let mut shadow = std::mem::take(&mut self.shadow);
+            let overlay = self.vars.remove(&name);
+            if let Some(g) = shadow[idx].1.take() {
+                self.vars.put(&name, g);
+            }
+            let r = self.assign_value(lhs, op, rhs, origin, false);
+            shadow[idx].1 = self.vars.remove(&name);
+            if let Some(o) = overlay {
+                self.vars.put(&name, o);
+            }
+            self.shadow = shadow;
+            return r;
+        }
         let stores = self.vars.stores;
         match op {
             AssignOp::Recursive => {

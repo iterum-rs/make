@@ -41,6 +41,9 @@ pub struct Make {
     pub recipe_prefix: char,
     /// A `private` keyword is in effect for the assignment being processed.
     pub private_flag: bool,
+    /// While a recipe runs: the global definitions hidden by its target-specific variables, so that an
+    /// assignment made by `$(eval)` reaches the global variable and not the overlay.
+    pub shadow: Vec<(String, Option<crate::vars::Var>)>,
     /// Count of command lines run (or printed under `-n`).
     pub ran: u64,
     /// Target-specific variables in force for the target being updated (outermost first).
@@ -100,6 +103,7 @@ impl Make {
             auto: HashMap::new(),
             recipe_prefix: '\t',
             private_flag: false,
+            shadow: Vec::new(),
             ran: 0,
             scope: Vec::new(),
             scope_depth: 0,

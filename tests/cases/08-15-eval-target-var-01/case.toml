@@ -1,0 +1,2 @@
+description = "eval in a recipe does not change the target-specific value"
+args = []
