@@ -1,0 +1,2 @@
+description = "4.3 wildcards in target names expand to the files that exist"
+args = ["a.c", "b.c", "nomatch*"]

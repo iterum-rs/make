@@ -1117,7 +1117,7 @@ impl Make {
             return Err(messages::fatal(Some(&l), &self.label(), "prerequisites cannot be defined in recipes"));
         }
         let targets_s = self.expand(lhs)?;
-        let targets: Vec<String> = rule_words(&targets_s).iter().map(|w| norm_name(w)).collect();
+        let targets: Vec<String> = crate::glob::expand_names(rule_words(&targets_s).iter().map(|w| norm_name(w)).collect(), false);
         let (static_pat, prereq_s) = match static_split {
             Some(c2) => (Some(norm_name(self.expand(&prereq_raw[..c2])?.trim())), self.expand(&prereq_raw[c2 + 1..])?),
             None => (None, self.expand(prereq_raw)?),

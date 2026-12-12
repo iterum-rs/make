@@ -1,0 +1,3 @@
+description = "4.3 a leading tilde in target and prerequisite names is the home directory"
+args = ["all"]
+env = { HOME = "/tmp" }

@@ -105,22 +105,29 @@ pub fn matches(pat: &[char], name: &[char]) -> bool {
 
 /// Expand one pattern (sorted results; a pattern without wildcards yields itself when the file exists).
 pub fn glob(pattern: &str) -> Vec<String> {
-    let home;
-    let pattern = if pattern == "~" || pattern.starts_with("~/") {
-        match std::env::var("HOME") {
-            Ok(h) if !h.is_empty() => {
-                home = format!("{h}{}", &pattern[1..]);
-                home.as_str()
-            }
-            _ => pattern,
-        }
-    } else {
-        pattern
-    };
+    let home = tilde(pattern);
+    let pattern = home.as_deref().unwrap_or(pattern);
     let mut out = Vec::new();
     expand("", pattern, &mut out);
     out.sort();
     out
+}
+
+/// Replace a leading `~` or `~user` by the home directory; `None` when there is nothing to replace.
+pub fn tilde(word: &str) -> Option<String> {
+    let rest = word.strip_prefix('~')?;
+    let (user, tail) = match rest.find('/') {
+        Some(i) => (&rest[..i], &rest[i..]),
+        None => (rest, ""),
+    };
+    let home = if user.is_empty() {
+        std::env::var("HOME").ok().filter(|h| !h.is_empty())?
+    } else {
+        let passwd = fs::read_to_string("/etc/passwd").ok()?;
+        let line = passwd.lines().find(|l| l.split(':').next() == Some(user))?;
+        line.split(':').nth(5)?.to_string()
+    };
+    Some(format!("{home}{tail}"))
 }
 
 fn exists(p: &str) -> bool {
@@ -185,9 +192,15 @@ fn expand(base: &str, rest: &str, out: &mut Vec<String>) {
 
 /// Expand the wildcard words of a prerequisite or target list; a word that matches nothing stays as is.
 pub fn expand_words(list: Vec<String>) -> Vec<String> {
+    expand_names(list, true)
+}
+
+/// Like `expand_words`; `escapes` also looks up words holding a backslash (`a\*b` names the file `a*b`).
+pub fn expand_names(list: Vec<String>, escapes: bool) -> Vec<String> {
     let mut out = Vec::new();
     for w in list {
-        if has_magic(&w) {
+        let w = tilde(&w).unwrap_or(w);
+        if has_magic(&w) || (escapes && w.contains('\\')) {
             let found = glob(&w);
             if !found.is_empty() {
                 out.extend(found);
