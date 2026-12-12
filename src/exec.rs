@@ -1317,7 +1317,20 @@ impl Make {
 
     /// Second expansion of prerequisite lists (manual 3.9), within the automatic variables `$@` and `$*`.
     /// The first `skip` normal prerequisites (from an implicit rule) were already expanded.
+    /// Second expansion sees the target-specific variables of the target being updated.
     fn second_expand(&mut self, name: &str, rule: &mut crate::rules::Target, skip: usize) -> R<()> {
+        if self.scope.is_empty() {
+            return self.second_expand_scoped(name, rule, skip);
+        }
+        let saved = self.apply_scope()?;
+        let r = self.second_expand_scoped(name, rule, skip);
+        for (n, v) in saved.into_iter().rev() {
+            self.restore(&n, v);
+        }
+        r
+    }
+
+    fn second_expand_scoped(&mut self, name: &str, rule: &mut crate::rules::Target, skip: usize) -> R<()> {
         let n_norm: usize = rule.lines.iter().map(|l| l.normal.len()).sum();
         let n_ord: usize = rule.lines.iter().map(|l| l.order.len()).sum();
         let consistent = !rule.lines.is_empty()
