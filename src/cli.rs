@@ -224,7 +224,8 @@ fn parse_shuffle(value: Option<&str>, argv0: &str, label: &str) -> Result<Option
         let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.subsec_nanos() ^ std::process::id());
         Some((t % 2_000_000_000).to_string())
     };
-    match value {
+    let lower = value.map(str::to_ascii_lowercase);
+    match lower.as_deref() {
         None | Some("random") => Ok(fresh()),
         Some("") => Err(CliError::Usage(format!("{argv0}: the '--shuffle' option requires a non-empty string argument"))),
         Some("none") => Ok(None),
@@ -232,7 +233,7 @@ fn parse_shuffle(value: Option<&str>, argv0: &str, label: &str) -> Result<Option
         Some("identity") => Ok(Some("identity".to_string())),
         Some(v) => match v.parse::<i64>() {
             Ok(n) => Ok(Some(n.to_string())),
-            Err(_) => Err(CliError::Plain(format!("{label}: *** invalid shuffle mode: Invalid value: '{v}'.  Stop."))),
+            Err(_) => Err(CliError::Plain(format!("{label}: *** invalid shuffle mode: Invalid value: '{}'.  Stop.", value.unwrap_or(v)))),
         },
     }
 }
