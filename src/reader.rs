@@ -1247,7 +1247,7 @@ impl Make {
                     (pre, Some(rest)) => format!("{pre}{stem}{rest}"),
                     (_, None) => w.clone(),
                 };
-                let (n2, o2): (Vec<String>, Vec<String>) = (normal.iter().map(sub).collect(), order.iter().map(sub).collect());
+                let (n2, o2): (Vec<String>, Vec<String>) = (normal.iter().map(sub).filter(|w| !w.is_empty()).collect(), order.iter().map(sub).filter(|w| !w.is_empty()).collect());
                 if self.rules.get(t).is_some_and(|tg| !tg.dc.is_empty()) {
                     return self.fail(|l, lab| messages::mixed_colons(l, lab, t));
                 }

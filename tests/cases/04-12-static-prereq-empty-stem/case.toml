@@ -1,0 +1,2 @@
+description = "4.12 a prerequisite that is only % with an empty stem is dropped"
+args = ["a"]
