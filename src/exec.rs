@@ -94,6 +94,8 @@ struct Chosen {
     stem: String,
     prereqs: Vec<String>,
     order: Vec<String>,
+    /// Prerequisites equal to the target itself, dropped from the lists.
+    dropped: usize,
 }
 
 /// How a command ended.
@@ -558,9 +560,12 @@ impl Make {
                     let sub = |w: &String| if w.contains('%') { format!("{prefix}{}", w.replacen('%', plain, 1)) } else { w.clone() };
                     (rule.prereqs.iter().map(sub).collect::<Vec<String>>(), rule.order_only.iter().map(sub).collect::<Vec<String>>())
                 };
-                if prereqs.iter().any(|p| p == name) {
-                    continue;
-                }
+                let dropped = prereqs.iter().chain(order.iter()).filter(|p| *p == name).count();
+                let (prereqs, order) = if dropped > 0 {
+                    (prereqs.into_iter().filter(|p| p != name).collect::<Vec<_>>(), order.into_iter().filter(|p| p != name).collect::<Vec<_>>())
+                } else {
+                    (prereqs, order)
+                };
                 let mut ok = true;
                 for p in &prereqs {
                     let reachable = self.exists_or_found(p)
@@ -574,7 +579,7 @@ impl Make {
                     }
                 }
                 if ok {
-                    best = Some(Chosen { rule: i, stem, prereqs, order });
+                    best = Some(Chosen { rule: i, stem, prereqs, order, dropped });
                 }
             }
         }
@@ -816,6 +821,12 @@ impl Make {
         let mut chosen = None;
         if !has_recipe && !phony && !((explicit.is_some() || own_mtime.is_none()) && walk.no_implicit.contains(name)) {
             chosen = self.find_implicit(walk, &shown_name, 0, &mut Vec::new());
+            if let Some(c) = &chosen {
+                for _ in 0..c.dropped {
+                    let m = messages::circular(&self.label(), &shown_name, &shown_name);
+                    self.err(&m);
+                }
+            }
         }
         let mut n_impl = 0usize;
         // Other targets of the chosen pattern rule: its recipe makes them too.

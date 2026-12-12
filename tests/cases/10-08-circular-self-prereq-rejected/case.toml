@@ -1,0 +1,2 @@
+description = "no circular message when the rule is rejected"
+args = []

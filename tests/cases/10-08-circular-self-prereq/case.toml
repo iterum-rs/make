@@ -1,0 +1,2 @@
+description = "pattern rule whose prerequisite is the target itself drops it and applies"
+args = []
