@@ -61,6 +61,11 @@ pub fn split_assignment(line: &str) -> Option<(&str, AssignOp, &str)> {
     None
 }
 
+/// Whether `s` begins with an assignment operator (nothing before it names a variable).
+fn starts_with_op(s: &str) -> bool {
+    split_assignment(s).is_some_and(|(l, _, _)| l.trim().is_empty())
+}
+
 /// Position of the first top-level occurrence of `target`, skipping variable references.
 fn find_top(line: &str, target: u8) -> Option<usize> {
     let b = line.as_bytes();
@@ -381,6 +386,8 @@ impl Make {
             Some(p) if matches!(&kw[..p], "ifeq" | "ifneq") => (&line[..p], line[p..].trim_start()),
             _ => (kw, rest),
         };
+        // A keyword directly followed by an assignment operator is a variable name (`export = 1`).
+        let kw = if starts_with_op(rest) { "" } else { kw };
         match kw {
             "ifeq" | "ifneq" | "ifdef" | "ifndef" => {
                 if !active {
@@ -439,7 +446,7 @@ impl Make {
         if !active {
             let mut k = kw;
             let mut r = rest;
-            while matches!(k, "override" | "export" | "private") {
+            while matches!(k, "override" | "export" | "private") && !starts_with_op(r) {
                 let (k2, r2) = first_word(r);
                 k = k2;
                 r = r2;
@@ -509,6 +516,9 @@ impl Make {
                     Some((l, op, _)) => (l, op),
                     None => (rest, AssignOp::Recursive),
                 };
+                if lhs.trim().is_empty() {
+                    return self.fail(messages::empty_variable_name);
+                }
                 let mut body: Vec<&str> = Vec::new();
                 let mut depth = 1;
                 let mut closed = false;
@@ -559,7 +569,7 @@ impl Make {
                     self.private_flag = true;
                 }
                 let ov = overriding || kw == "override";
-                let r = if matches!(k2, "define" | "export" | "unexport" | "override" | "private" | "undefine") {
+                let r = if matches!(k2, "define" | "export" | "unexport" | "override" | "private" | "undefine") && !starts_with_op(r2) {
                     self.directive(k2, r2, src, ov, export)
                 } else {
                     match split_assignment(rest) {
@@ -588,7 +598,7 @@ impl Make {
                     return Ok(true);
                 }
                 let (k2, r2) = first_word(rest);
-                if matches!(k2, "define" | "override" | "private") {
+                if matches!(k2, "define" | "override" | "private") && !starts_with_op(r2) {
                     return self.directive(k2, r2, src, overriding, Some(on));
                 }
                 if on {
