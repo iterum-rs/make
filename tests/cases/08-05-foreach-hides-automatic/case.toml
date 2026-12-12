@@ -1,0 +1,2 @@
+description = "a foreach or let variable hides an automatic variable"
+args = []

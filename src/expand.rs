@@ -405,6 +405,10 @@ impl Make {
 
     /// Value of a variable reference by (already expanded) name.
     pub fn lookup(&mut self, name: &str) -> R<String> {
+        // A `$(foreach)` or `$(let)` variable hides an automatic variable of the same name.
+        if let Some(v) = self.vars.get(name).filter(|v| v.origin == Origin::Automatic) {
+            return Ok(v.value.clone());
+        }
         if let Some(v) = self.auto.get(name) {
             return Ok(v.clone());
         }
