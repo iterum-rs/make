@@ -431,10 +431,8 @@ impl Make {
     fn shell_and_flags(&mut self) -> R<Vec<String>> {
         let shell = self.lookup("SHELL")?;
         let flags = self.lookup(".SHELLFLAGS")?;
+        // An empty `SHELL` is not replaced: the first word of `.SHELLFLAGS` becomes the program.
         let mut argv: Vec<String> = words(&shell).into_iter().map(String::from).collect();
-        if argv.is_empty() {
-            argv.push("/bin/sh".into());
-        }
         argv.extend(words(&flags).into_iter().map(String::from));
         Ok(argv)
     }
@@ -453,6 +451,10 @@ impl Make {
             c = Command::new(&ws[0]);
             c.args(&ws[1..]);
             prog = ws[0].clone();
+        } else if argv.is_empty() {
+            // No shell and no flags: the command text itself is the program name.
+            c = Command::new(cmd);
+            prog = cmd.to_string();
         } else {
             c = Command::new(&argv[0]);
             c.args(&argv[1..]).arg(cmd);

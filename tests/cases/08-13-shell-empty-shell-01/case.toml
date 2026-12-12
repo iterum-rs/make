@@ -1,0 +1,2 @@
+description = "empty SHELL runs the first word of .SHELLFLAGS"
+args = []
