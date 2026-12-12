@@ -543,7 +543,10 @@ impl Make {
                 if best.as_ref().is_some_and(|b| b.stem.len() <= stem.len() && !displaces(b)) {
                     continue;
                 }
-                let sub = |w: &String| w.replacen('%', &stem, 1);
+                let plain = if slash { stem.as_str() } else { &stem[dir.len()..] };
+                let prefix = if slash { "" } else { dir };
+                // The directory of the target goes in front of each word that has a `%`.
+                let sub = |w: &String| if w.contains('%') { format!("{prefix}{}", w.replacen('%', plain, 1)) } else { w.clone() };
                 let prereqs: Vec<String> = rule.prereqs.iter().map(sub).collect();
                 let order: Vec<String> = rule.order_only.iter().map(sub).collect();
                 if prereqs.iter().any(|p| p == name) {
