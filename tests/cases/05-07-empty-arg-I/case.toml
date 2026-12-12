@@ -1,0 +1,3 @@
+description = "An empty argument to -I is a usage error"
+args = ["-I", ""]
+stderr_first_line = true

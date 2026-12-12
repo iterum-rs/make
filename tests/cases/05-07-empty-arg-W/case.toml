@@ -1,0 +1,3 @@
+description = "An empty argument to -W is a usage error"
+args = ["-W", ""]
+stderr_first_line = true

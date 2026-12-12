@@ -343,6 +343,17 @@ pub fn parse_onto(base: Options, argv: &[String], label: &str) -> Result<Options
                         }
                     }
                 };
+                if v.is_empty() {
+                    let short = match name {
+                        "file" | "makefile" => 'f',
+                        "eval" => 'E',
+                        "what-if" | "new-file" | "assume-new" => 'W',
+                        "old-file" | "assume-old" => 'o',
+                        "directory" => 'C',
+                        _ => 'I',
+                    };
+                    return Err(CliError::Usage(messages::empty_option_argument(&argv0, short)));
+                }
                 o.push(v);
                 Ok(())
             };
@@ -461,6 +472,9 @@ pub fn parse_onto(base: Options, argv: &[String], label: &str) -> Result<Options
                 } else {
                     return Err(CliError::Usage(messages::option_needs_argument(&argv0, &c.to_string())));
                 };
+                if v.is_empty() {
+                    return Err(CliError::Usage(messages::empty_option_argument(&argv0, c)));
+                }
                 match c {
                     'f' => o.files.push(v),
                     'C' => o.dirs.push(v),

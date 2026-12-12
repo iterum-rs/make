@@ -196,6 +196,10 @@ pub fn option_needs_argument(argv0: &str, opt: &str) -> String {
     format!("{argv0}: option requires an argument -- '{opt}'")
 }
 
+pub fn empty_option_argument(label: &str, opt: char) -> String {
+    format!("{label}: the '-{opt}' option requires a non-empty string argument")
+}
+
 pub fn long_option_needs_argument(argv0: &str, opt: &str) -> String {
     format!("{argv0}: option '--{opt}' requires an argument")
 }

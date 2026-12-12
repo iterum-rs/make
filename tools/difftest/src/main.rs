@@ -21,6 +21,9 @@ struct CaseConfig {
     env: std::collections::BTreeMap<String, String>,
     #[serde(default)]
     compare_tree: bool,
+    /// Compare only the first line of standard error (our usage text differs from GNU's on purpose).
+    #[serde(default)]
+    stderr_first_line: bool,
     /// Text fed to the standard input of the run (nothing by default).
     #[serde(default)]
     stdin: String,
@@ -175,7 +178,10 @@ fn run_one(program: &Path, path: &str, dir: &Path, cfg: &CaseConfig) -> Outcome 
         }
     };
     let stdout = String::from_utf8_lossy(&t1.join().unwrap_or_default()).into_owned();
-    let stderr = String::from_utf8_lossy(&t2.join().unwrap_or_default()).into_owned();
+    let mut stderr = String::from_utf8_lossy(&t2.join().unwrap_or_default()).into_owned();
+    if cfg.stderr_first_line {
+        stderr = stderr.lines().next().unwrap_or("").to_string();
+    }
     let tree = if cfg.compare_tree {
         let mut s = String::new();
         tree_listing(dir, dir, &mut s);
