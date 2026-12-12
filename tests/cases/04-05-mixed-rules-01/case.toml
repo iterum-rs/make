@@ -1,0 +1,2 @@
+description = "normal target first, then a pattern: warning and ordinary targets"
+args = []

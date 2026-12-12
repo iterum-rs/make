@@ -1,0 +1,2 @@
+description = "pattern target first, then a normal one is fatal"
+args = []

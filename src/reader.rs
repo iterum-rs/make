@@ -940,6 +940,14 @@ impl Make {
             Some(c2) => (Some(norm_name(self.expand(&prereq_raw[..c2])?.trim())), self.expand(&prereq_raw[c2 + 1..])?),
             None => (None, self.expand(prereq_raw)?),
         };
+        if let Some(p) = &static_pat {
+            if p.is_empty() {
+                return self.fail(messages::static_missing_pattern);
+            }
+            if !p.contains('%') {
+                return self.fail(messages::static_no_percent);
+            }
+        }
         let (normal_s, order_s) = match split_bar(&prereq_s) {
             Some((a, b)) => (a.to_string(), b.to_string()),
             None => (prereq_s.clone(), String::new()),
@@ -960,7 +968,16 @@ impl Make {
             ctx.rule = None;
             return Ok(());
         }
-        if static_pat.is_none() && targets.iter().any(|t| t.contains('%')) {
+        let mixed = targets.iter().any(|t| t.contains('%')) && targets.iter().any(|t| !t.contains('%'));
+        if static_pat.is_none() && mixed && !targets[0].contains('%') {
+            // Observed: only a warning, and every name is then an ordinary target (`%.x` included).
+            if let Some(l) = &self.loc {
+                self.err(&format!("{l}: *** mixed implicit and normal rules: deprecated syntax"));
+            }
+        } else if static_pat.is_none() && mixed {
+            return self.fail(messages::mixed_implicit);
+        }
+        if static_pat.is_none() && targets.iter().any(|t| t.contains('%')) && !(mixed && !targets[0].contains('%')) {
             let rule = PatRule { targets, prereqs: normal, order_only: order, terminal: double, ..PatRule::default() };
             return self.start_pattern(ctx, rule, inline);
         }
@@ -977,6 +994,12 @@ impl Make {
                 let Some(stem) = crate::expand::pat_stem(pat, t).map(String::from) else {
                     if let Some(l) = &self.loc {
                         self.err(&messages::static_mismatch(l, t));
+                    }
+                    // The target still exists, and becomes the default goal when it is the first one met.
+                    self.rules.entry(t);
+                    let default_unset = self.vars.get(".DEFAULT_GOAL").is_none_or(|v| v.value.is_empty());
+                    if default_unset && (!t.starts_with('.') || t.contains('/')) {
+                        self.vars.set(".DEFAULT_GOAL", t.clone(), Flavor::Simple, Origin::File);
                     }
                     continue;
                 };

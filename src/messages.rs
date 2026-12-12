@@ -309,3 +309,15 @@ pub fn file_io(loc: Option<&Loc>, label: &str, what: &str, name: &str, e: &std::
     let msg = s.find(" (os error").map_or(s.as_str(), |p| &s[..p]);
     fatal(loc, label, &format!("{what}: {name}: {msg}"))
 }
+
+pub fn mixed_implicit(loc: Option<&Loc>, label: &str) -> Fatal {
+    fatal(loc, label, "mixed implicit and normal rules")
+}
+
+pub fn static_no_percent(loc: Option<&Loc>, label: &str) -> Fatal {
+    fatal(loc, label, "target pattern contains no '%'")
+}
+
+pub fn static_missing_pattern(loc: Option<&Loc>, label: &str) -> Fatal {
+    fatal(loc, label, "missing target pattern")
+}
