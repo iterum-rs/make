@@ -441,7 +441,7 @@ impl Make {
         self.load_builtin_rules()?;
         let explicit = !self.opts.files.is_empty();
         let files: Vec<String> = if explicit {
-            self.opts.files.clone()
+            self.opts.files.iter().map(|f| reader::norm_name(f)).collect()
         } else {
             ["GNUmakefile", "makefile", "Makefile"]
                 .iter()

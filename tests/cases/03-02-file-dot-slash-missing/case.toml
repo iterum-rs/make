@@ -1,0 +1,2 @@
+description = "3.2 A missing -f ./name is reported without the ./"
+args = ["-f", "./nonex"]

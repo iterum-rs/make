@@ -1,0 +1,2 @@
+description = "3.2 -f ./name is shown as name in MAKEFILE_LIST"
+args = ["-f", "./Makefile", "-f", ".//Makefile"]
