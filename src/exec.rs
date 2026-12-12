@@ -1103,7 +1103,7 @@ impl Make {
         }
         let mut outcome = Outcome { failed, ..Outcome::default() };
         if !failed {
-            let needs = phony || !exists_before || (any_remade && !self.is_new(orig_name)) || extra_newer || !newer.is_empty() || self.opts.always_make || group_needs;
+            let needs = (phony && !self.is_new(orig_name)) || !exists_before || (any_remade && !self.is_new(orig_name)) || extra_newer || !newer.is_empty() || self.opts.always_make || group_needs;
             // An out-of-date target found by directory search is rebuilt where the makefile names it,
             // unless the directory is in `GPATH`.
             let mut target = name.to_string();

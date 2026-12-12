@@ -1,0 +1,2 @@
+description = "9.7 -W on a phony target does not run its recipe but makes its dependents rebuild"
+args = ["-W", "sub", "all"]
