@@ -1,0 +1,2 @@
+description = "environment of a recipe is built once for all its lines"
+args = []

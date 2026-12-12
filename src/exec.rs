@@ -1768,6 +1768,7 @@ impl Make {
                 self.out(&format!("{}:{}: update target '{}' due to: {}", first.loc.file, first.loc.line, target, reason));
             }
         }
+        self.recipe_env = None;
         // GNU make expands every line of a recipe before running the first one.
         let mut expanded_lines = Vec::with_capacity(recipe.len());
         for line in recipe {
@@ -1897,7 +1898,10 @@ impl Make {
             return Ok(Ended::Code(0));
         }
         self.flush();
-        let env = self.build_env()?;
+        if self.recipe_env.is_none() {
+            self.recipe_env = Some(self.build_env()?);
+        }
+        let env = self.recipe_env.clone().unwrap_or_default();
         let (mut c, prog) = self.shell_command(cmd)?;
         c.env_clear().envs(env);
         match c.status() {

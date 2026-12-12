@@ -43,6 +43,8 @@ pub struct Make {
     pub private_flag: bool,
     /// While a recipe runs: the global definitions hidden by its target-specific variables, so that an
     /// assignment made by `$(eval)` reaches the global variable and not the overlay.
+    /// The environment of the commands of the recipe being run: built once, when its first command starts.
+    pub recipe_env: Option<Vec<(String, String)>>,
     /// Exported variables whose value is being computed for an environment (a nested `$(shell)` skips them).
     pub env_stack: Vec<String>,
     pub shadow: Vec<(String, Option<crate::vars::Var>)>,
@@ -106,6 +108,7 @@ impl Make {
             recipe_prefix: '\t',
             private_flag: false,
             shadow: Vec::new(),
+            recipe_env: None,
             env_stack: Vec::new(),
             ran: 0,
             scope: Vec::new(),
