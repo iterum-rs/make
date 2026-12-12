@@ -43,6 +43,8 @@ pub struct Make {
     pub private_flag: bool,
     /// While a recipe runs: the global definitions hidden by its target-specific variables, so that an
     /// assignment made by `$(eval)` reaches the global variable and not the overlay.
+    /// Exported variables whose value is being computed for an environment (a nested `$(shell)` skips them).
+    pub env_stack: Vec<String>,
     pub shadow: Vec<(String, Option<crate::vars::Var>)>,
     /// Count of command lines run (or printed under `-n`).
     pub ran: u64,
@@ -104,6 +106,7 @@ impl Make {
             recipe_prefix: '\t',
             private_flag: false,
             shadow: Vec::new(),
+            env_stack: Vec::new(),
             ran: 0,
             scope: Vec::new(),
             scope_depth: 0,

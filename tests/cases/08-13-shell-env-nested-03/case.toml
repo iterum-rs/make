@@ -1,0 +1,2 @@
+description = "exported variable that runs a shell is expanded directly"
+args = []

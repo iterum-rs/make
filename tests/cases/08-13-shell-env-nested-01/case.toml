@@ -1,0 +1,2 @@
+description = "shell inside an exported variable sees the other exports"
+args = []

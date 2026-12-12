@@ -1,0 +1,2 @@
+description = "exported variable referring to another exported shell result"
+args = []

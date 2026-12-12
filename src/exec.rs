@@ -394,9 +394,21 @@ impl Make {
             .map(|(n, _)| n.clone())
             .collect();
         let mut env = Vec::new();
+        // Computing a value may run `$(shell)`, which needs an environment too: that nested one leaves out
+        // the variables being computed and any that cannot be expanded in that state.
+        let nested = !self.env_stack.is_empty() || !self.expanding.is_empty();
         for n in names {
-            let v = self.lookup(&n)?;
-            env.push((n, v));
+            if self.env_stack.contains(&n) || self.expanding.contains(&n) {
+                continue;
+            }
+            self.env_stack.push(n.clone());
+            let r = self.lookup(&n);
+            self.env_stack.pop();
+            match r {
+                Ok(v) => env.push((n, v)),
+                Err(_) if nested => {}
+                Err(e) => return Err(e),
+            }
         }
         // `SHELL` is not exported unless asked for: children keep the `SHELL` they inherited.
         let shell_exported = self.vars.get("SHELL").is_some_and(|v| v.export == Some(true));
