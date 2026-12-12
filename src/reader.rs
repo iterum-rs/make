@@ -118,8 +118,6 @@ fn rule_words_at(s: &str, line_end: bool, before_colon: bool) -> Vec<String> {
                     if k % 2 == 1 && i < b.len() {
                         cur.push(b[i] as char);
                         i += 1;
-                    } else if k % 2 == 1 {
-                        cur.push('\\');
                     }
                 } else {
                     cur.push_str(&s[i..i + k]);

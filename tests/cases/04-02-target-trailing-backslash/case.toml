@@ -1,0 +1,2 @@
+description = "4.2 a lone backslash that ends a target list is dropped, unlike in prerequisites"
+args = ["-k", "all"]
