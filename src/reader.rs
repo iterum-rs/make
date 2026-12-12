@@ -255,19 +255,20 @@ impl Make {
         let list = self.vars.get("MAKEFILE_LIST").map(|v| v.value.clone()).unwrap_or_default();
         let list = if list.is_empty() { path.to_string() } else { format!("{list} {path}") };
         self.vars.set("MAKEFILE_LIST", list, Flavor::Simple, Origin::File);
-        Ok(self.read_text(shown.unwrap_or(path), &text, 1))
+        Ok(self.read_text(shown.unwrap_or(path), &text, 1, true))
     }
 
     /// `$(eval)`: parse a string as makefile content at the current location.
     pub fn eval_string(&mut self, text: &str) -> R<()> {
         let saved = self.loc.clone();
         let (file, line) = saved.as_ref().map_or(("<eval>".to_string(), 1), |l| (l.file.clone(), l.line));
-        let r = self.read_text(&file, text, line);
+        // Every line of the text is reported at the line of the `$(eval)` itself.
+        let r = self.read_text(&file, text, line, false);
         self.loc = saved;
         r
     }
 
-    pub fn read_text(&mut self, file: &str, text: &str, first_line: usize) -> R<()> {
+    pub fn read_text(&mut self, file: &str, text: &str, first_line: usize, numbered: bool) -> R<()> {
         let mut lines: Vec<&str> = text.split('\n').collect();
         if lines.last() == Some(&"") {
             lines.pop();
@@ -284,11 +285,11 @@ impl Make {
                 logical.push_str(src.lines[src.pos].trim_end_matches('\r'));
                 src.pos += 1;
             }
-            self.loc = Some(Loc { file: file.to_string(), line: first_line + start });
+            self.loc = Some(Loc { file: file.to_string(), line: if numbered { first_line + start } else { first_line } });
             self.process_line(&mut ctx, &logical, &mut src, file, first_line)?;
         }
         if !ctx.conds.is_empty() {
-            self.loc = Some(Loc { file: file.to_string(), line: first_line + text.matches('\n').count() });
+            self.loc = Some(Loc { file: file.to_string(), line: if numbered { first_line + text.matches('\n').count() } else { first_line } });
             return self.fail(messages::missing_endif);
         }
         for (loc, id) in std::mem::take(&mut self.rules.group_pending) {

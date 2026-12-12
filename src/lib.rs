@@ -273,7 +273,7 @@ impl Make {
         }
         let defaults: Vec<String> = builtin::SUFFIXES.iter().map(|s| (*s).to_string()).collect();
         self.rules.suffixes = defaults.clone();
-        self.read_text("<builtin>", builtin::RULES, 1)?;
+        self.read_text("<builtin>", builtin::RULES, 1, true)?;
         for r in &mut self.rules.patterns {
             r.builtin = true;
             for l in &mut r.recipe {
@@ -443,7 +443,7 @@ impl Make {
             self.set_builtin(".DEFAULT_GOAL", "", Origin::File);
         }
         for e in self.opts.evals.clone() {
-            self.read_text("", &e, 1)?;
+            self.read_text("", &e, 1, true)?;
         }
         if files.iter().filter(|f| *f == "-").count() > 1 {
             return Err(Fatal(format!("{}: *** Makefile from standard input specified twice.  Stop.", self.label())));
