@@ -1,0 +1,2 @@
+description = "4.12 static pattern: an escaped backslash leaves the % live"
+args = ["a\\xb"]

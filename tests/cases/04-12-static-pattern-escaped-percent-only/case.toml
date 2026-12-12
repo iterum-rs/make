@@ -1,0 +1,2 @@
+description = "4.12 static pattern whose only % is escaped has no %"
+args = ["a"]

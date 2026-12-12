@@ -96,7 +96,7 @@ pub fn split_args(s: &str, open: u8, max: usize) -> Vec<&str> {
 /// Split a pattern at its first unescaped `%`. Backslashes right before a `%` collapse in pairs and an odd one
 /// escapes the `%`; other backslashes are kept. Returns the unescaped text before the wildcard and the verbatim
 /// text after it (`None` when the pattern has no wildcard).
-fn split_pattern(pat: &str) -> (String, Option<&str>) {
+pub fn split_pattern(pat: &str) -> (String, Option<&str>) {
     let b = pat.as_bytes();
     let mut out = String::new();
     let mut i = 0;

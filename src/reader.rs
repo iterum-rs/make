@@ -1154,7 +1154,7 @@ impl Make {
             if rule_words(p, true).len() > 1 {
                 return self.fail(|l, lab| messages::fatal(l, lab, "multiple target patterns"));
             }
-            if !p.contains('%') {
+            if crate::expand::split_pattern(p).1.is_none() {
                 return self.fail(messages::static_no_percent);
             }
         }
