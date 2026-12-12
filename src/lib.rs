@@ -92,6 +92,43 @@ fn print_checked(label: &str, text: &str) -> i32 {
 }
 
 impl Make {
+    /// A suffix rule written before its suffixes were declared was read as an ordinary target: once all
+    /// makefiles are read, the ones whose suffixes are known become suffix rules, as in GNU make.
+    fn convert_late_suffix_rules(&mut self) {
+        let mut found: Vec<(Option<state::Loc>, String)> = self
+            .rules
+            .targets
+            .iter()
+            .filter(|(t, tg)| {
+                t.starts_with('.') && tg.has_recipe && !tg.recipe.is_empty() && tg.dc.is_empty() && tg.vars.is_empty() && !t.contains('/') && !t.contains('%')
+            })
+            .filter(|(t, _)| self.suffix_rule_for(t).is_some())
+            .map(|(t, tg)| (tg.recipe_loc.clone(), t.clone()))
+            .collect();
+        found.sort_by(|a, b| (a.0.as_ref().map(|l| (&l.file, l.line))).cmp(&b.0.as_ref().map(|l| (&l.file, l.line))));
+        for (loc, t) in found {
+            let Some(mut rule) = self.suffix_rule_for(&t) else { continue };
+            let Some(tg) = self.rules.targets.remove(&t) else { continue };
+            if !(tg.prereqs.is_empty() && tg.order_only.is_empty()) {
+                if let (Some((a, b)), Some(l)) = (&rule.suffix, &loc) {
+                    let count = |x: &String| self.rules.suffixes.iter().filter(|s| *s == x).count();
+                    let m = messages::warning(Some(l), &self.label(), "warning: ignoring prerequisites on suffix rule definition");
+                    for _ in 0..count(a) * count(b) {
+                        self.err(&m);
+                    }
+                }
+            }
+            rule.recipe = tg.recipe;
+            let same = |p: &rules::PatRule| p.targets == rule.targets && p.prereqs == rule.prereqs;
+            let is_suffix = |p: &rules::PatRule| p.suffix.is_some() || p.from_suffix;
+            if self.rules.patterns.iter().any(|p| same(p) && !is_suffix(p) && !p.builtin) {
+                continue;
+            }
+            self.rules.patterns.retain(|p| !same(p));
+            self.rules.patterns.push(rule);
+        }
+    }
+
     /// Why an included makefile could not be read (it does not exist unless a read failed).
     fn include_reason(&self, name: &str) -> String {
         self.include_reasons.get(name).cloned().unwrap_or_else(|| "No such file or directory".to_string())
@@ -509,6 +546,7 @@ impl Make {
             }
         }
         self.loc = None;
+        self.convert_late_suffix_rules();
         self.read_done = true;
         if self.export_all_target {
             self.vars.export_all = true;

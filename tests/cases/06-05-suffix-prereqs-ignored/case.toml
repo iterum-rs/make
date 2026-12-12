@@ -1,0 +1,2 @@
+description = "6.5 prerequisites on a suffix rule are ignored with a warning"
+args = ["all"]

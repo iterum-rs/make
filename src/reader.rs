@@ -277,6 +277,10 @@ struct RuleCtx {
     id: usize,
     /// Index into `Rules::patterns` when the rule is a pattern rule.
     pat: Option<usize>,
+    /// The other pattern rules a line with several suffix-rule targets defines (they share the recipe).
+    more_pats: Vec<usize>,
+    /// Where the recipe of an identical suffix rule that this one replaces starts.
+    replaced_recipe: Option<Loc>,
     double: bool,
     /// Index into `Rules::groups` for a `&:` rule.
     group: Option<usize>,
@@ -865,8 +869,24 @@ impl Make {
             return;
         }
         if let Some(i) = rule.pat {
-            if let (Some(text), Some(p)) = (text, self.rules.patterns.get_mut(i)) {
-                p.recipe.push(RecipeLine { loc: numbered(&p.recipe, &loc), text });
+            let all: Vec<usize> = std::iter::once(i).chain(rule.more_pats.iter().copied()).collect();
+            let replaced = ctx.rule.as_mut().and_then(|r| r.replaced_recipe.take());
+            if let Some(old) = replaced {
+                if text.as_ref().is_some_and(|t| !t.is_empty()) {
+                    let name = self.rules.patterns.get(i).map(|p| match &p.suffix {
+                        Some((a, b)) => format!("{a}{b}"),
+                        None => p.prereqs.first().map(|x| x.trim_start_matches('%').to_string()).unwrap_or_default(),
+                    }).unwrap_or_default();
+                    self.err(&messages::overriding_recipe(&loc, &name));
+                    self.err(&messages::ignoring_old_recipe(&old, &name));
+                }
+            }
+            if let Some(text) = text {
+                for i in all {
+                    if let Some(p) = self.rules.patterns.get_mut(i) {
+                        p.recipe.push(RecipeLine { loc: numbered(&p.recipe, &loc), text: text.clone() });
+                    }
+                }
             }
             return;
         }
@@ -918,17 +938,46 @@ impl Make {
 
     /// Store a pattern rule (an identical earlier one is replaced) and make it the current rule.
     fn start_pattern(&mut self, ctx: &mut Ctx, rule: PatRule, inline: Option<String>) -> R<()> {
+        self.start_patterns(ctx, vec![rule], inline)
+    }
+
+    /// Store pattern rules that share one recipe (a line naming several suffix rules).
+    fn start_patterns(&mut self, ctx: &mut Ctx, rules: Vec<PatRule>, inline: Option<String>) -> R<()> {
         self.rules.next_rule_id += 1;
         let id = self.rules.next_rule_id;
-        self.rules.patterns.retain(|p| !(p.targets == rule.targets && p.prereqs == rule.prereqs));
-        self.rules.patterns.push(rule);
-        let idx = self.rules.patterns.len() - 1;
-        ctx.rule = Some(RuleCtx { targets: Vec::new(), id, pat: Some(idx), double: false, group: None, loc: None, deps: (0, 0) });
+        let mut replaced_recipe = None;
+        let is_suffix = |p: &PatRule| p.suffix.is_some() || p.from_suffix;
+        let mut slots: Vec<usize> = Vec::new();
+        for rule in rules {
+            let same = |p: &PatRule| p.targets == rule.targets && p.prereqs == rule.prereqs;
+            // Defining a suffix rule again replaces it, with the same warnings as for an ordinary target;
+            // an identical pattern rule of the makefile comes first and keeps the lead.
+            if is_suffix(&rule) {
+                if let Some(old) = self.rules.patterns.iter().find(|p| same(p) && is_suffix(p) && !p.builtin).and_then(|p| p.recipe.first()) {
+                    replaced_recipe = Some(old.loc.clone());
+                }
+            }
+            let keeps_lead = is_suffix(&rule) && self.rules.patterns.iter().any(|p| same(p) && !is_suffix(p) && !p.builtin);
+            self.rules.patterns.retain(|p| !same(p) || (keeps_lead && !is_suffix(p) && !p.builtin));
+            // Suffix rules come after the pattern rules, whatever the order they were written in.
+            let at = if is_suffix(&rule) {
+                self.rules.patterns.len()
+            } else {
+                self.rules.patterns.iter().position(|p| is_suffix(p) && !p.builtin).unwrap_or(self.rules.patterns.len())
+            };
+            self.rules.patterns.insert(at, rule);
+            slots.push(at);
+        }
+        let idx = slots[0];
+        let more_pats = slots[1..].to_vec();
+        ctx.rule = Some(RuleCtx { targets: Vec::new(), id, pat: Some(idx), more_pats, replaced_recipe, double: false, group: None, loc: None, deps: (0, 0) });
         if let Some(text) = inline {
             let loc = self.loc.clone().unwrap_or(Loc { file: String::new(), line: 0 });
             if text.is_empty() {
                 // `%.x: ;` is a rule with an empty recipe, unlike `%.x:` which cancels the rule.
-                self.rules.patterns[idx].recipe.push(RecipeLine { loc, text });
+                for i in slots.iter().copied() {
+                    self.rules.patterns[i].recipe.push(RecipeLine { loc: loc.clone(), text: String::new() });
+                }
             } else {
                 self.add_recipe_line(ctx, loc, Some(text));
             }
@@ -937,10 +986,14 @@ impl Make {
     }
 
     /// `.c.o` or `.c` with known suffixes, as the equivalent pattern rule.
+    pub(crate) fn suffix_rule_for(&self, t: &str) -> Option<PatRule> {
+        self.suffix_rule(t)
+    }
+
     fn suffix_rule(&self, t: &str) -> Option<PatRule> {
         let sufs = &self.rules.suffixes;
         if sufs.iter().any(|s| s == t) {
-            return Some(PatRule { targets: vec!["%".into()], prereqs: vec![format!("%{t}")], ..PatRule::default() });
+            return Some(PatRule { targets: vec!["%".into()], prereqs: vec![format!("%{t}")], from_suffix: true, ..PatRule::default() });
         }
         for a in sufs {
             if let Some(b) = t.strip_prefix(a.as_str()) {
@@ -1110,9 +1163,24 @@ impl Make {
             let rule = PatRule { targets, prereqs: normal, order_only: order, terminal: double, ..PatRule::default() };
             return self.start_pattern(ctx, rule, inline);
         }
-        if static_pat.is_none() && targets.len() == 1 && normal.is_empty() && order.is_empty() {
-            if let Some(rule) = self.suffix_rule(&targets[0]) {
-                return self.start_pattern(ctx, rule, inline);
+        if static_pat.is_none() && !targets.is_empty() {
+            let suffix_rules: Vec<PatRule> = targets.iter().filter_map(|t| self.suffix_rule(t)).collect();
+            let has_prereqs = !normal.is_empty() || !order.is_empty();
+            let all_suffix = suffix_rules.len() == targets.len();
+            if all_suffix {
+                if has_prereqs {
+                    // GNU make warns once for every way the two suffixes appear in the suffix list.
+                    for r in &suffix_rules {
+                        if let (Some((a, b)), Some(l)) = (&r.suffix, &self.loc) {
+                            let count = |x: &String| self.rules.suffixes.iter().filter(|s| *s == x).count();
+                            let m = messages::warning(Some(l), &self.label(), "warning: ignoring prerequisites on suffix rule definition");
+                            for _ in 0..count(a) * count(b) {
+                                self.err(&m);
+                            }
+                        }
+                    }
+                }
+                return self.start_patterns(ctx, suffix_rules, inline);
             }
         }
         self.rules.next_rule_id += 1;
@@ -1269,7 +1337,7 @@ impl Make {
             let loc = self.loc.clone().unwrap_or(Loc { file: String::new(), line: 0 });
             self.rules.group_pending.push((loc, id));
         }
-        ctx.rule = Some(RuleCtx { targets: real, id, pat: None, double, group, loc: self.loc.clone(), deps: (normal.len(), order.len()) });
+        ctx.rule = Some(RuleCtx { targets: real, id, pat: None, more_pats: Vec::new(), replaced_recipe: None, double, group, loc: self.loc.clone(), deps: (normal.len(), order.len()) });
         if let Some(text) = inline {
             let loc = self.loc.clone().unwrap_or(Loc { file: String::new(), line: 0 });
             let text = if text.is_empty() { None } else { Some(text) };

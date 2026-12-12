@@ -1,0 +1,2 @@
+description = "6.5 a suffix rule written before its suffixes are declared"
+args = ["all"]

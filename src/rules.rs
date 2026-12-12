@@ -88,6 +88,8 @@ pub struct PatRule {
     pub recipe: Vec<RecipeLine>,
     /// Derived from a suffix pair (`%.o: %.c`): dropped when `.SUFFIXES` no longer lists both.
     pub suffix: Option<(String, String)>,
+    /// Made from a single-suffix rule (`.c`), which has no pair of suffixes.
+    pub from_suffix: bool,
     /// Built into the program (dropped when `-r` is turned on from a makefile).
     pub builtin: bool,
     /// Defined with `::`: prerequisites must exist or be mentioned, never chained through other rules.

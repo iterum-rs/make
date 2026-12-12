@@ -1,0 +1,2 @@
+description = "6.5 one line defines several suffix rules sharing a recipe"
+args = ["all"]

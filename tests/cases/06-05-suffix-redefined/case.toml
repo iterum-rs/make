@@ -1,0 +1,2 @@
+description = "6.5 a suffix rule defined twice warns about the overridden recipe"
+args = ["all"]

@@ -1,0 +1,2 @@
+description = "6.5 a single-suffix rule ignores prerequisites silently"
+args = ["all"]
