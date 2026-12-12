@@ -1,0 +1,2 @@
+description = "5.3 an executable without #! is run by the shell, in recipes and $(shell)"
+args = ["all"]

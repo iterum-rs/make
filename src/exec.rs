@@ -496,6 +496,13 @@ impl Make {
             .stderr(Stdio::inherit())
             .stdout(Stdio::piped())
             .output();
+        let out = match out {
+            Err(e) if e.raw_os_error() == Some(8) => {
+                let env = self.build_env()?;
+                Command::new("/bin/sh").arg("-c").arg(cmd).env_clear().envs(env).stdin(Stdio::inherit()).stderr(Stdio::inherit()).stdout(Stdio::piped()).output()
+            }
+            other => other,
+        };
         match out {
             Ok(o) => {
                 use std::os::unix::process::ExitStatusExt;
@@ -1977,8 +1984,15 @@ impl Make {
         }
         let env = self.recipe_env.clone().unwrap_or_default();
         let (mut c, prog) = self.shell_command(cmd, false)?;
-        c.env_clear().envs(env);
-        match c.status() {
+        c.env_clear().envs(env.clone());
+        let mut result = c.status();
+        // A program that is no executable format (a script without `#!`) is run by the shell instead.
+        if result.as_ref().is_err_and(|e| e.raw_os_error() == Some(8)) {
+            let mut sh = Command::new("/bin/sh");
+            sh.arg("-c").arg(cmd).env_clear().envs(env);
+            result = sh.status();
+        }
+        match result {
             Ok(st) => {
                 use std::os::unix::process::ExitStatusExt;
                 Ok(match st.code() {
