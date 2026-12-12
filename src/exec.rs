@@ -1511,7 +1511,21 @@ impl Make {
             extra_failed |= o.failed;
         }
         let mut member_mt: HashMap<String, Option<SystemTime>> = HashMap::new();
-        for r in rules {
+        for mut r in rules {
+            if r.deferred {
+                let at = r.prereqs.len();
+                let line = crate::rules::DepLine { normal: r.prereqs.clone(), order: r.order_only.clone(), deferred: true, ..Default::default() };
+                let mut t = crate::rules::Target {
+                    prereqs: r.prereqs.clone(),
+                    order_only: r.order_only.clone(),
+                    oo_at: vec![at; r.order_only.len()],
+                    lines: vec![line],
+                    ..Default::default()
+                };
+                self.second_expand(name, &mut t, 0)?;
+                r.prereqs = t.prereqs;
+                r.order_only = t.order_only;
+            }
             let (mut failed, mut any_remade) = (extra_failed, false);
             let mut group_needs = false;
             let (mut normal, mut newer, mut order) = (Vec::new(), Vec::new(), Vec::new());

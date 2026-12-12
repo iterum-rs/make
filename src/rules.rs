@@ -68,6 +68,8 @@ pub struct TVar {
 
 #[derive(Clone, Debug, Default)]
 pub struct DcRule {
+    /// Read after `.SECONDEXPANSION`: the prerequisites are expanded again when used.
+    pub deferred: bool,
     pub prereqs: Vec<String>,
     pub order_only: Vec<String>,
     pub recipe: Vec<RecipeLine>,

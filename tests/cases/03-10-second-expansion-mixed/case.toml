@@ -1,0 +1,2 @@
+description = "double-colon rules are second-expanded each on its own; shell calls and order-only in expansions"
+args = []

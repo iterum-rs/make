@@ -1036,7 +1036,7 @@ impl Make {
                     tg.wait |= had_wait;
                     if double {
                         let group = grouped.then(|| (id, targets.clone()));
-                        tg.dc.push(DcRule { prereqs: normal.clone(), order_only: order.clone(), recipe: Vec::new(), group });
+                        tg.dc.push(DcRule { deferred: sx, prereqs: normal.clone(), order_only: order.clone(), recipe: Vec::new(), group });
                     } else {
                         tg.add_deps(DepLine { id, normal: normal.clone(), order: order.clone(), deferred: sx, stem: None });
                     }
