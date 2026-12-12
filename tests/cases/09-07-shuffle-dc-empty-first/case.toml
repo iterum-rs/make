@@ -1,0 +1,2 @@
+description = "9.7 --shuffle=reverse leaves later :: rules alone when the first has no prerequisites"
+args = ["--shuffle=reverse"]

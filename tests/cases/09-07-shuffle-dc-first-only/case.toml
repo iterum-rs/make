@@ -1,0 +1,2 @@
+description = "9.7 --shuffle=reverse reorders only the prerequisites of the first :: rule"
+args = ["--shuffle=reverse"]
