@@ -730,7 +730,13 @@ impl Make {
                     question_hit = true;
                     continue;
                 }
-                Err(f) => return Err(f),
+                Err(f) => {
+                    // A failed build still removes the intermediate files it made, after the error message.
+                    self.flush();
+                    self.err(&f.0);
+                    self.remove_intermediates(&mut walk);
+                    return Ok(2);
+                }
             };
             let shown = walk.path_of(g);
             if o.failed {
@@ -753,6 +759,15 @@ impl Make {
                 }
             }
         }
+        self.remove_intermediates(&mut walk);
+        if self.questioning() && status == 0 && (self.ran > 0 || question_hit) {
+            status = 1;
+        }
+        self.skew_final();
+        Ok(status)
+    }
+
+    fn remove_intermediates(&mut self, walk: &mut Walk) {
         let made = if self.questioning() || self.opts.touch { Vec::new() } else { std::mem::take(&mut walk.intermediates) };
         let gone: Vec<String> = made
             .into_iter()
@@ -771,11 +786,6 @@ impl Make {
                 }
             }
         }
-        if self.questioning() && status == 0 && (self.ran > 0 || question_hit) {
-            status = 1;
-        }
-        self.skew_final();
-        Ok(status)
     }
 
     fn update(&mut self, walk: &mut Walk, name: &str, needed_by: Option<&str>) -> R<Outcome> {
