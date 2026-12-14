@@ -1149,7 +1149,7 @@ impl Make {
                 if self.opts.touch {
                     siblings.clear();
                 } else {
-                    siblings.extend(pat_sibs);
+                    siblings.extend(pat_sibs.iter().cloned());
                 }
                 outcome.remade = true;
                 let parent_missing = needed_by.is_some_and(|n| {
@@ -1166,6 +1166,16 @@ impl Make {
                 let sib_before: Vec<Option<SystemTime>> = siblings.iter().map(|m| mtime(m)).collect();
                 let ran = self.run_recipe(name, &rule.recipe, &normal, &newer, &order, rule.stem.as_deref());
                 if ran.is_ok() {
+                    // A grouped pattern recipe that left a peer missing is reported (last peer first).
+                    if !self.opts.dry_run && !self.opts.touch && !self.questioning() && mtime(name).is_some() {
+                        if let Some(first) = rule.recipe.first() {
+                            for m in pat_sibs.iter().rev() {
+                                if mtime(m).is_none() {
+                                    self.err(&format!("{}: warning: pattern recipe did not update peer target '{m}'.", first.loc));
+                                }
+                            }
+                        }
+                    }
                     if self.opts.touch && !phony && rule.has_recipe && (rule.recipe.is_empty() || self.touch_skipped > 0) {
                         self.touch_file(name);
                     }

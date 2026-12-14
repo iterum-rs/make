@@ -1,0 +1,3 @@
+description = "no peer warning when the target itself is missing"
+args = ["x.p"]
+compare_tree = true

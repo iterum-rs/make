@@ -1,0 +1,3 @@
+description = "pattern recipe that misses its peers warns"
+args = ["x.p"]
+compare_tree = true
