@@ -1,0 +1,2 @@
+description = "target repeated in one single-colon rule warns and runs once"
+args = []

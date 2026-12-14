@@ -1217,6 +1217,24 @@ impl Make {
                 return self.start_patterns(ctx, suffix_rules, inline);
             }
         }
+        if !double && !targets.is_empty() && static_pat.is_none() {
+            // A name repeated in one single-colon rule is warned about and kept once.
+            let mut seen: Vec<String> = Vec::new();
+            for t in std::mem::take(&mut targets) {
+                let special = t.strip_prefix('.').is_some_and(|r| !r.is_empty() && r.bytes().all(|b| b.is_ascii_uppercase() || b == b'_'));
+                if seen.contains(&t) && !special {
+                    if let Some(l) = self.loc.clone() {
+                        self.err(&format!("{l}: target '{t}' given more than once in the same rule"));
+                        if grouped {
+                            self.err(&messages::overriding_group(&l, &t));
+                        }
+                    }
+                } else if !seen.contains(&t) || special {
+                    seen.push(t);
+                }
+            }
+            targets = seen;
+        }
         self.rules.next_rule_id += 1;
         let id = self.rules.next_rule_id;
         let mut real = Vec::new();
