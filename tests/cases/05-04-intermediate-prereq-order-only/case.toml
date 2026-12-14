@@ -1,0 +1,3 @@
+description = "an intermediate prerequisite comes after the order-only ones"
+args = ["all"]
+compare_tree = true

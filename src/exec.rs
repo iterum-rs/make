@@ -1033,7 +1033,14 @@ impl Make {
         let exists_before = group_mt.is_some();
         // Explicit prerequisites are brought up to date before the implicit rule's, but the lists
         // `$^` and `$?` keep the implicit ones first.
-        let visit = self.visit_order(name, rule.prereqs.len(), n_impl, rule.order_only.len(), &rule.oo_at, true);
+        let mut visit = self.visit_order(name, rule.prereqs.len(), n_impl, rule.order_only.len(), &rule.oo_at, true);
+        // Prerequisites named by .INTERMEDIATE or .SECONDARY are brought up to date after all the others.
+        if self.opts.shuffle.is_none() {
+            let late = |me: &Self, p: &String| me.rules.intermediate.contains(p) || me.rules.secondary.contains(p);
+            let (early, later): (Vec<_>, Vec<_>) = visit.into_iter().partition(|&(o, i)| o || !late(self, &rule.prereqs[i]));
+            visit = early;
+            visit.extend(later);
+        }
         let (mut normal_i, mut newer_i): (Vec<usize>, Vec<usize>) = (Vec::new(), Vec::new());
         let mut order_i: Vec<usize> = Vec::new();
         for (is_order, i) in visit {
