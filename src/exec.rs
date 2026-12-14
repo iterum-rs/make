@@ -748,7 +748,7 @@ impl Make {
                 } else {
                     messages::nothing_to_be_done(&self.label(), &shown)
                 };
-                if !self.opts.silent && !self.opts.question {
+                if !self.opts.silent && !self.rules.silent_all && !self.opts.question {
                     self.out(&msg);
                 }
             }
@@ -1951,7 +1951,7 @@ impl Make {
             self.dash_prefix = false;
             // `-q`: a recursive (or `+`) line exiting with status 1 reports "out of date", not an error.
             if self.questioning() && (force || recursive) && matches!(ended, Ended::Code(1)) {
-                if ignore && !self.opts.silent {
+                if ignore && !self.opts.silent && !self.rules.silent_all {
                     let msg = messages::recipe_failed(&self.label(), &line.loc.clone(), target, "Error 1", true);
                     self.err(&msg);
                 }
@@ -1969,7 +1969,7 @@ impl Make {
                 }
                 if ignore {
                     // GNU make hides the "(ignored)" notice under -s.
-                    if !self.opts.silent {
+                    if !self.opts.silent && !self.rules.silent_all {
                         self.err(&msg);
                     }
                 } else {
