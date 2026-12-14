@@ -884,6 +884,7 @@ impl Make {
 
     fn add_recipe_line(&mut self, ctx: &mut Ctx, loc: Loc, text: Option<String>) {
         let Some(rule) = ctx.rule.as_ref() else { return };
+        self.rules.recipe_seen.insert(rule.id);
         if rule.double {
             self.rules.recipe_seen.insert(rule.id);
             for t in rule.targets.clone() {
@@ -1003,6 +1004,7 @@ impl Make {
                 for i in slots.iter().copied() {
                     self.rules.patterns[i].recipe.push(RecipeLine { loc: loc.clone(), text: String::new() });
                 }
+                self.rules.recipe_seen.insert(id);
             } else {
                 self.add_recipe_line(ctx, loc, Some(text));
             }
@@ -1195,7 +1197,13 @@ impl Make {
         }
         if static_pat.is_none() && targets.iter().any(|t| t.contains('%')) && !(mixed && !targets[0].contains('%')) {
             let rule = PatRule { targets, prereqs: normal, order_only: order, terminal: double, ..PatRule::default() };
-            return self.start_pattern(ctx, rule, inline);
+            self.start_pattern(ctx, rule, inline)?;
+            if grouped {
+                if let (Some(rc), Some(loc)) = (&ctx.rule, self.loc.clone()) {
+                    self.rules.group_pending.push((loc, rc.id));
+                }
+            }
+            return Ok(());
         }
         if static_pat.is_none() && !targets.is_empty() {
             let suffix_rules: Vec<PatRule> = targets.iter().filter_map(|t| self.suffix_rule(t)).collect();

@@ -1,0 +1,3 @@
+description = "grouped pattern rule with an empty recipe"
+args = ["x.p"]
+compare_tree = true
