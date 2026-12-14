@@ -1,0 +1,3 @@
+description = "group member named by .INTERMEDIATE is removed"
+args = ["all"]
+compare_tree = true

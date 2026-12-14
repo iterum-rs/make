@@ -1186,6 +1186,13 @@ impl Make {
                     if self.opts.touch && !phony && rule.has_recipe && (rule.recipe.is_empty() || self.touch_skipped > 0) {
                         self.touch_file(name);
                     }
+                    // A member of the group named by .INTERMEDIATE that this recipe created goes away with the others.
+                    for (m, before) in siblings.iter().zip(&sib_before) {
+                        let (inter, kept) = (self.rules.intermediate.contains(m), self.rules.secondary.contains(m) || self.rules.precious.contains(m) || self.rules.notintermediate_all || self.rules.notintermediate.contains(m));
+                        if inter && !kept && mtime(m).is_some() && mtime(m) != *before && !walk.intermediates.contains(m) {
+                            walk.intermediates.push(m.clone());
+                        }
+                    }
                     // Like GNU make, a target counts as changed only when its modification time moved.
                     self.new_files.remove(name);
                     let after = mtime(name);
